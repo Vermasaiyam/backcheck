@@ -167,3 +167,21 @@ def test_compare_uses_only_shared_cases(conn):
     assert data["cases"] == 20 and data["b"]["escalated"] == 20 and data["b"]["agreed"] == 0
     assert (data["b"]["tokens"], data["a"]["tokens"]) == (240, 0)
     assert len(data["differ"]) == 20 and "20/20" not in versus_text(data).split("\n")[1].split()[-1]
+
+
+def test_versus_without_credentials_leaves_no_empty_run(conn, monkeypatch, target, capsys):
+    from backcheck import agents, cli
+
+    class NoKey(ClaudeAgent):
+        def __init__(self):
+            super().__init__(client=FakeClient())
+
+        def decide(self, snap):
+            raise TypeError("Could not resolve authentication method")
+
+    monkeypatch.setitem(agents.AGENTS, "claude", NoKey)
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--db", target, "versus", "--limit", "3"])
+    assert stop.value.code == 2 and "ANTHROPIC_API_KEY" in capsys.readouterr().err
+    # The rules run finished and stays; the Claude run had nothing and is gone.
+    assert [r[0] for r in conn.execute("SELECT agent FROM runs")] == ["rules"]

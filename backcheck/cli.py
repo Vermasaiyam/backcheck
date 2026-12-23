@@ -58,6 +58,11 @@ def main(argv=None):
                 print(f"run {runs[-1]}: {agent.model}", flush=True)
                 replay(conn, agent, runs[-1], limit=args.limit)
         except Exception as error:
+            # Don't leave runs with nothing in them on the dashboard.
+            for run_id in runs:
+                if not conn.execute("SELECT 1 FROM decisions WHERE run_id = ?", (run_id,)).fetchone():
+                    conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+            conn.commit()
             if "auth" not in str(error).lower() and "api_key" not in str(error).lower():
                 raise
             parser.exit(2, "No Claude credentials. Set ANTHROPIC_API_KEY (or run: ant auth login), then try again.\n")
