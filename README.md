@@ -87,6 +87,18 @@ aws ssm start-session --target <instance_id> --document-name AWS-StartPortForwar
 cd web && npm run build && cd .. && .venv/bin/playwright install chromium && .venv/bin/pytest e2e
 ```
 
+## Dashboard
+
+| Page | What it answers |
+|---|---|
+| Report | Which case types are ready, and how wide is the uncertainty? |
+| Disagreements | Who was right, the person or the agent? |
+| All cases | What did the agent see and look up for any one request? |
+| Rollout plan | At my bar, what could be switched on, what money does it cover, and how far off is the rest? |
+| Compare | What changed between two agents on the same cases? |
+
+Every run can be downloaded as CSV, and a printed page leaves out the menus.
+
 ## Other commands
 
 | Command | What it does |

@@ -350,3 +350,34 @@ def test_day_counts_are_calendar_days_before_the_request(conn):
                  ("2026-03-01T23:00:00",))
     conn.execute("INSERT INTO cases VALUES ('Cday', '2026-03-08T01:00:00', 'Uday', 'Oday', 'damaged', 100, 'm', 1, NULL)")
     assert Snapshot(conn, "Cday").order()[0]["days_before_request"] == 7
+
+
+def test_rollout_plan(conn):
+    from backcheck.report import cases_needed, plan, wilson
+
+    run = replay(conn, RulesAgent())
+    strict, loose = plan(conn, run, bar=0.99), plan(conn, run, bar=0.50, min_cases=1)
+    assert strict["automated_cases"] <= loose["automated_cases"] < loose["cases"]
+    assert not any(r["automate"] for r in loose["rows"] if r["band"] == "above 5000")
+    assert loose["automated_paise"] == sum(r["paise"] for r in loose["rows"] if r["automate"])
+    k = cases_needed(40, 50, 0.95, 30)
+    assert wilson(40 + k, 50 + k)[0] >= 0.95 > wilson(39 + k, 49 + k)[0]
+
+
+def test_csv_and_all_cases(conn, monkeypatch, target):
+    from fastapi.testclient import TestClient
+
+    from backcheck import api
+
+    class Formula(RulesAgent):
+        def decide(self, snap):
+            return Result("approve", "=HYPERLINK(1)", ["policy"])
+
+    monkeypatch.setattr(db, "DB_PATH", target)
+    run = replay(conn, Formula(), limit=5)
+    client = TestClient(api.app)
+    lines = client.get(f"/api/runs/{run}/cases.csv").text.splitlines()
+    assert len(lines) == 6 and all(line.endswith("'=HYPERLINK(1)") for line in lines[1:])
+    every = client.get(f"/api/runs/{run}/disagreements?show=all").json()
+    assert len(every["queue"]) == 5 and every["selected"]["lookups"] == ["policy"]
+    assert client.get(f"/api/runs/{run}/plan?bar=101").status_code == 422

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { api, type Report, type Segment } from "../../../lib/api";
 import { label, percent, rupees } from "../../../lib/format";
+import { Tabs } from "../../../lib/tabs";
 
 // The axis starts at 50%: the question is how close to 95% a case type gets.
 const x = (share: number) => 6 + Math.max(0, (share - 0.5) / 0.5) * 168;
@@ -24,6 +25,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
   const wrong = run.cases - run.agreed;
   return (
     <>
+      <Tabs run={run.id} at="report" />
       <h1>
         {run.automate === 0 ? "No case type is ready to automate yet"
           : `${run.automate} of ${run.segments} case types can be automated`}
@@ -38,7 +40,10 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
         <div><dt>Wrongly rejected</dt><dd>{rupees(run.wrong_reject_paise)}</dd></div>
         <div><dt>Cases replayed</dt><dd>{run.cases}</dd></div>
       </dl>
-      <p><Link href={`/runs/${run.id}/review`}>Review the {wrong} disagreements</Link></p>
+      <p className="next">
+        <Link href={`/runs/${run.id}/review`}>Review the {wrong} disagreements</Link>
+        <Link href={`/runs/${run.id}/plan`}>Plan the rollout</Link>
+      </p>
 
       {run.traps.length > 0 && (
         <>

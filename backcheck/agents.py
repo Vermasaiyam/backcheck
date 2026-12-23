@@ -29,7 +29,7 @@ class RulesAgent:
         else:
             ok = age <= policy["window_days"] and (case["type"] == "changed_mind" or case["has_photo"])
         return Result("approve" if ok else "reject",
-                      f"{age} days after delivery, policy {policy['version']}", ["policy", "order"])
+                      f"{age} day{'s' * (age != 1)} after delivery, policy {policy['version']}", ["policy", "order"])
 
 
 SYSTEM = """You decide refund requests for an online shop.

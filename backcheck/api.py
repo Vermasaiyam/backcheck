@@ -1,14 +1,15 @@
 """API for the dashboard. Set BACKCHECK_TOKEN before it listens anywhere but 127.0.0.1."""
+import json
 import os
 import secrets
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from . import db
-from .report import compare, disagreements, report
+from .report import compare, disagreements, plan, report, scored_cases, to_csv
 from .snapshot import Snapshot
 
 app = FastAPI(title="BackCheck")
@@ -67,6 +68,19 @@ def run_report(run_id: int, conn: Db):
     return {**summary, "rows": data["segments"], "traps": data["traps"], "cost_usd": data["cost_usd"]}
 
 
+@app.get("/api/runs/{run_id}/plan")
+def run_plan(run_id: int, conn: Db, bar: Annotated[int, Query(ge=50, le=99)] = 95,
+             min_cases: Annotated[int, Query(ge=1, le=1000)] = 30):
+    _run(conn, run_id)
+    return plan(conn, run_id, bar / 100, min_cases)
+
+
+@app.get("/api/runs/{run_id}/cases.csv", response_class=PlainTextResponse)
+def run_csv(run_id: int, conn: Db):
+    _run(conn, run_id)
+    return PlainTextResponse(to_csv(conn, run_id), media_type="text/csv; charset=utf-8")
+
+
 @app.get("/api/compare")
 def compare_runs(a: int, b: int, conn: Db):
     _run(conn, a)
@@ -75,17 +89,21 @@ def compare_runs(a: int, b: int, conn: Db):
 
 
 @app.get("/api/runs/{run_id}/disagreements")
-def run_disagreements(run_id: int, conn: Db, type: str | None = None, case: str | None = None):
-    """The queue of disagreements, and everything known about the selected one."""
+def run_disagreements(run_id: int, conn: Db, type: str | None = None, case: str | None = None,
+                      show: Literal["disagreements", "all"] = "disagreements"):
+    """The queue of disagreements (or every case), and everything known about the selected one."""
     _run(conn, run_id)
-    queue = [c for c in disagreements(conn, run_id) if type in (None, c["type"])]
-    keys = ("id", "type", "amount_paise", "human", "agent", "review")
+    found = disagreements(conn, run_id) if show == "disagreements" else scored_cases(conn, run_id)
+    queue = [c for c in found if type in (None, c["type"])]
+    keys = ("id", "type", "amount_paise", "human", "agent", "review", "agreed")
     selected = next((c for c in queue if c["id"] == case), None)
     if selected is None:
-        selected = next((c for c in queue if not c["review"]), queue[0] if queue else None)
+        selected = next((c for c in queue if not c["review"] and not c["agreed"]), queue[0] if queue else None)
     if selected:
         snap = Snapshot(conn, selected["id"])
-        selected = {**{k: selected[k] for k in (*keys, "reason")}, **snap.case,
+        lookups = conn.execute("SELECT lookups FROM decisions WHERE run_id = ? AND case_id = ? ORDER BY repeat",
+                               (run_id, selected["id"])).fetchone()[0]
+        selected = {**{k: selected[k] for k in (*keys, "reason")}, **snap.case, "lookups": json.loads(lookups),
                     "policy": snap.policy(), "order": snap.order(), "history": snap.customer_history()}
     return {"queue": [{k: c[k] for k in keys} for c in queue], "selected": selected}
 

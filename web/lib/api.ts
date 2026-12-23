@@ -31,11 +31,11 @@ export type Event = { ts: string; kind: string; [key: string]: unknown };
 
 type Queued = {
   id: string; type: string; amount_paise: number; human: string; agent: string;
-  review: "human" | "agent" | null;
+  review: "human" | "agent" | null; agreed: boolean;
 };
 
 export type Selected = Queued & {
-  reason: string; message: string; has_photo: boolean; opened_at: string;
+  reason: string; lookups: string[]; message: string; has_photo: boolean; opened_at: string;
   policy: { version: string; rules: string[] }; order: Event[]; history: Event[];
 };
 
@@ -49,6 +49,15 @@ type Side = {
   run_id: number; model: string; agreed: number; wrong_approve_paise: number;
   wrong_reject_paise: number; escalated: number; tokens: number; seconds: number;
   traps: Trap[]; cost_usd: number | null;
+};
+
+export type PlanRow = {
+  type: string; band: string; cases: number; agreed: number; low: number; automate: boolean;
+  always_person: boolean; needed: number | null; paise: number; wrong_paise: number;
+};
+
+export type Plan = {
+  cases: number; automated_cases: number; automated_paise: number; wrong_paise: number; rows: PlanRow[];
 };
 
 export type Queue = { queue: Queued[]; selected: Selected | null };

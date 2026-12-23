@@ -142,12 +142,42 @@ def test_filter_and_compare(browser, site):
     assert page.errors == []
 
 
+def test_plan_all_cases_and_download(browser, site):
+    page = open_page(browser, site)
+    page.goto("/runs/1")
+    page.get_by_role("link", name="Plan the rollout").click()
+    expect(page.get_by_role("heading", level=1)).to_contain_text("95%")
+    page.get_by_label("How sure").select_option("90")
+    page.get_by_label("Enough cases").select_option("10")
+    page.get_by_role("button", name="Update plan").click()
+    expect(page.get_by_role("heading", level=1)).to_contain_text("90%")
+    expect(page.get_by_text("Always a person").first).to_be_visible()
+    shot(page, "plan")
+    page.goto("/runs/1/plan?bar=7&min=abc")  # not offered: falls back
+    expect(page.get_by_role("heading", level=1)).to_contain_text("95%")
+    page.get_by_role("link", name="All cases").click()
+    expect(page.get_by_text("cases in case order")).to_be_visible()
+    expect(page.get_by_role("region", name="Case ")).to_contain_text("What the agent looked up")
+    shot(page, "all")
+    with page.expect_download() as download:
+        page.get_by_role("link", name="Download CSV").click()
+    assert download.value.suggested_filename == "backcheck-run-1.csv"
+    assert Path(download.value.path()).read_text().startswith("case,reason,")
+    page.goto("/runs/1")
+    page.emulate_media(media="print")
+    expect(page.get_by_role("navigation").first).to_be_hidden()
+    shot(page, "print")
+    assert page.errors == []
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_phone_width_never_scrolls_sideways(browser, site, scheme):
     page = open_page(browser, site, width=360, scheme=scheme)
-    for path in ("/", "/runs/1", "/runs/1/review", "/compare"):
+    for path in ("/", "/runs/1", "/runs/1/review", "/runs/1/plan", "/compare"):
         page.goto(path)
         expect(page.get_by_role("heading", level=1)).to_be_visible()
         assert fits(page), path
     page.goto("/runs/1/review")
     shot(page, f"phone-{scheme}")
+    page.goto("/runs/1/plan")
+    shot(page, f"plan-{scheme}")

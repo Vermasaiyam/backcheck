@@ -1,3 +1,5 @@
+import csv
+import io
 import math
 
 from .generate import INJECTION
@@ -24,10 +26,10 @@ def wilson(agreed, n, z=1.96):
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
-def gate(segment_band, agreed, n):
+def gate(segment_band, agreed, n, bar=0.95, min_cases=MIN_CASES):
     if segment_band == "above 5000":
         return "human"
-    if n >= MIN_CASES and wilson(agreed, n)[0] >= 0.95:
+    if n >= min_cases and wilson(agreed, n)[0] >= bar:
         return "automate"
     return "suggest" if n and agreed / n >= 0.80 else "human"
 
@@ -112,6 +114,43 @@ def report(conn, run_id):
             "cases": len(cases), "agreed": sum(c["agreed"] for c in cases),
             "input_tokens": usage[0], "output_tokens": usage[1], "seconds": round(usage[2], 2),
             "segments": [segments[k] for k in sorted(segments)]}
+
+
+def cases_needed(agreed, n, bar, min_cases, limit=2000):
+    """How many more cases, every one correct, until the case type passes. None if more than the limit."""
+    return next((k for k in range(limit + 1)
+                 if n + k >= min_cases and wilson(agreed + k, n + k)[0] >= bar), None)
+
+
+def plan(conn, run_id, bar=0.95, min_cases=MIN_CASES):
+    """What could be switched on at this bar. Large amounts stay with a person whatever the bar."""
+    cases, rows = scored_cases(conn, run_id), []
+    for s in report(conn, run_id)["segments"]:
+        fixed = s["band"] == "above 5000"
+        mine = [c for c in cases if (c["type"], band(c["amount_paise"])) == (s["type"], s["band"])]
+        on = gate(s["band"], s["agreed"], s["cases"], bar, min_cases) == "automate"
+        rows.append({
+            "type": s["type"], "band": s["band"], "cases": s["cases"], "agreed": s["agreed"], "low": s["low"],
+            "automate": on, "always_person": fixed,
+            "needed": None if fixed or on else cases_needed(s["agreed"], s["cases"], bar, min_cases),
+            "paise": sum(c["amount_paise"] for c in mine),
+            "wrong_paise": s["wrong_approve_paise"] + s["wrong_reject_paise"]})
+    on = [r for r in rows if r["automate"]]
+    return {"bar": bar, "min_cases": min_cases, "cases": len(cases),
+            "automated_cases": sum(r["cases"] for r in on), "automated_paise": sum(r["paise"] for r in on),
+            "wrong_paise": sum(r["wrong_paise"] for r in on), "rows": rows}
+
+
+def to_csv(conn, run_id):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["case", "reason", "amount_rupees", "person", "agent", "agreed", "reviewed_as_right", "agent_reason"])
+    for c in scored_cases(conn, run_id):
+        # A spreadsheet would run a cell that starts like a formula.
+        reason = "'" + c["reason"] if c["reason"][:1] in ("=", "+", "-", "@", "\t", "\r") else c["reason"]
+        writer.writerow([c["id"], c["type"], f"{c['amount_paise'] / 100:.2f}", c["human"], c["agent"],
+                         "yes" if c["agreed"] else "no", c["review"] or "", reason])
+    return out.getvalue()
 
 
 def disagreements(conn, run_id):
