@@ -13,17 +13,42 @@ a decision, and is compared with what the human did. Each case type then gets a 
 
 ## See the demo (no key needed)
 
+You need Python 3.10 or newer and Node.js.
+
+**1. Get the code and build the demo data**
+
 ```bash
-python3.12 -m venv .venv && .venv/bin/pip install -e '.[test]'
-.venv/bin/backcheck demo                                   # builds demo.db
-BACKCHECK_DB=demo.db .venv/bin/uvicorn backcheck.api:app   # first terminal
-cd web && npm ci && npm run dev                            # second terminal, http://127.0.0.1:3000
+git clone https://github.com/Vermasaiyam/backcheck.git && cd backcheck
+python3 -m venv .venv && .venv/bin/pip install -e '.[test]'
+.venv/bin/backcheck demo        # writes demo.db
 ```
 
-It holds three finished runs: simple rules and the full written policy on 1,500 requests, and a recording of
-real `gemini-3.1-flash-lite` answers on 100 of them. At a 95% bar nothing is ready, because the simulated staff
-make mistakes; at 90% the full-policy agent could take 405 of 1,500. Mark who was right on the disagreements
-and the plan changes.
+**2. Start the API** (first terminal)
+
+```bash
+BACKCHECK_DB=demo.db .venv/bin/uvicorn backcheck.api:app
+```
+
+**3. Start the dashboard** (second terminal, in the same folder), then open http://127.0.0.1:3000
+
+```bash
+cd web && npm ci && npm run dev
+```
+
+**4. Walk through it**
+
+| Step | Where | What you see |
+|---|---|---|
+| 1 | Overview | The idea: the agent sees nothing dated after the request |
+| 2 | Run 3, Rollout plan | Nothing is ready at 95%. Choose 90%: 405 of 1,500 requests could be automated |
+| 3 | Run 2 | Simple rules ignore the customer's history, so they match the person less often |
+| 4 | Run 3, Disagreements | Open a case, read what was known that day, and mark who was right. The plan can change |
+| 5 | Compare | Gemini against the full policy rules on the same 100 cases: the same answers |
+
+The demo holds three finished runs: simple rules and the full written policy on 1,500 requests, and a
+recording of real `gemini-3.1-flash-lite` answers on 100 of them. At 95% nothing is ready because the
+simulated staff make mistakes on purpose. On a policy this clear, plain code does as well as the model;
+BackCheck shows that with numbers.
 
 ## Run it
 
