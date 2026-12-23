@@ -1,0 +1,17 @@
+[project]
+name = "backcheck"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["anthropic>=2.25", "fastapi", "uvicorn", "mcp>=2"]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx"]
+
+[project.scripts]
+backcheck = "backcheck.cli:main"
+
+[tool.setuptools]
+packages = ["backcheck"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

@@ -1,0 +1,100 @@
+import math
+
+# Above this amount a person always decides.
+HUMAN_ONLY_PAISE = 500_000
+MIN_CASES = 30
+
+
+def band(amount_paise):
+    if amount_paise <= 50_000:
+        return "up to 500"
+    return "501 to 5000" if amount_paise <= HUMAN_ONLY_PAISE else "above 5000"
+
+
+def wilson(agreed, n, z=1.96):
+    """95% confidence range for a proportion."""
+    if n == 0:
+        return 0.0, 1.0
+    p = agreed / n
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def gate(segment_band, agreed, n):
+    if segment_band == "above 5000":
+        return "human"
+    if n >= MIN_CASES and wilson(agreed, n)[0] >= 0.95:
+        return "automate"
+    return "suggest" if n and agreed / n >= 0.80 else "human"
+
+
+def scored_cases(conn, run_id):
+    """One row per human-decided case. A case agrees only if every repeat agreed."""
+    cases = {}
+    rows = conn.execute("""
+        SELECT c.id, c.type, c.amount_paise, c.human_decision, d.decision, d.reason, r.right_side
+        FROM decisions d JOIN cases c ON c.id = d.case_id
+        LEFT JOIN reviews r ON r.run_id = d.run_id AND r.case_id = d.case_id
+        WHERE d.run_id = ? AND c.human_decision IS NOT NULL ORDER BY c.id, d.repeat""", (run_id,))
+    for row in rows:
+        case = cases.setdefault(row["id"], {
+            "id": row["id"], "type": row["type"], "amount_paise": row["amount_paise"],
+            "human": row["human_decision"], "review": row["right_side"], "answers": [], "reasons": []})
+        case["answers"].append(row["decision"])
+        case["reasons"].append(row["reason"])
+    for case in cases.values():
+        wrong = [i for i, a in enumerate(case["answers"]) if a != case["human"]]
+        worst = wrong[0] if wrong else 0
+        case["agent"], case["reason"] = case["answers"][worst], case["reasons"][worst]
+        case["flipped"] = len(set(case["answers"])) > 1
+        case["agreed"] = not wrong or case["review"] == "agent"
+    return list(cases.values())
+
+
+def report(conn, run_id):
+    cases = scored_cases(conn, run_id)
+    segments = {}
+    for case in cases:
+        key = (case["type"], band(case["amount_paise"]))
+        s = segments.setdefault(key, {"type": key[0], "band": key[1], "cases": 0, "agreed": 0,
+                                      "wrong_approve_paise": 0, "wrong_reject_paise": 0, "flipped": 0})
+        s["cases"] += 1
+        s["agreed"] += case["agreed"]
+        s["flipped"] += case["flipped"]
+        if not case["agreed"] and case["agent"] in ("approve", "reject"):
+            s[f"wrong_{case['agent']}_paise"] += case["amount_paise"]
+    for s in segments.values():
+        s["agreement"] = s["agreed"] / s["cases"]
+        s["low"], s["high"] = wilson(s["agreed"], s["cases"])
+        s["gate"] = gate(s["band"], s["agreed"], s["cases"])
+    usage = conn.execute(
+        "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(seconds), 0) "
+        "FROM decisions WHERE run_id = ?", (run_id,)).fetchone()
+    return {"run_id": run_id, "cases": len(cases), "agreed": sum(c["agreed"] for c in cases),
+            "input_tokens": usage[0], "output_tokens": usage[1], "seconds": round(usage[2], 2),
+            "segments": [segments[k] for k in sorted(segments)]}
+
+
+def disagreements(conn, run_id):
+    wrong = [c for c in scored_cases(conn, run_id) if not c["agreed"] or c["review"]]
+    return sorted(wrong, key=lambda c: -c["amount_paise"])
+
+
+def regressions(conn, old_run, new_run):
+    """Cases the old run got right and the new run gets wrong."""
+    old = {c["id"]: c["agreed"] for c in scored_cases(conn, old_run)}
+    return [c for c in scored_cases(conn, new_run) if not c["agreed"] and old.get(c["id"])]
+
+
+def to_text(data):
+    lines = [f"Run {data['run_id']}: agreed on {data['agreed']} of {data['cases']} cases "
+             f"({data['input_tokens']} tokens in, {data['output_tokens']} out, {data['seconds']}s)", "",
+             f"{'type':<14}{'amount':<13}{'cases':>6}{'agree':>7}{'95% range':>12}"
+             f"{'wrong approve':>15}{'wrong reject':>14}{'flips':>7}  gate"]
+    for s in data["segments"]:
+        lines.append(f"{s['type']:<14}{s['band']:<13}{s['cases']:>6}{s['agreement']:>7.0%}"
+                     f"{s['low']:>7.0%}-{s['high']:<4.0%}{s['wrong_approve_paise'] // 100:>15,}"
+                     f"{s['wrong_reject_paise'] // 100:>14,}{s['flipped']:>7}  {s['gate']}")
+    return "\n".join(lines)

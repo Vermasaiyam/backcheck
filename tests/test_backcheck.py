@@ -1,0 +1,101 @@
+import json
+from types import SimpleNamespace as NS
+
+import pytest
+
+from backcheck import db
+from backcheck.agents import ClaudeAgent, RulesAgent
+from backcheck.generate import generate
+from backcheck.replay import replay
+from backcheck.report import gate, regressions, report, wilson
+from backcheck.snapshot import Snapshot
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = db.connect(tmp_path / "t.db")
+    generate(c, count=400, undecided=5)
+    return c
+
+
+def future_flagged(conn):
+    return conn.execute("""SELECT c.id FROM cases c JOIN events e
+        ON e.entity = 'customer' AND e.entity_id = c.customer_id
+        WHERE e.kind = 'fraud_flag' AND e.ts > c.opened_at LIMIT 1""").fetchone()[0]
+
+
+def test_future_and_human_decision_are_hidden(conn):
+    snap = Snapshot(conn, future_flagged(conn))
+    assert all(e["kind"] != "fraud_flag" for e in snap.customer_history())
+    assert "human_decision" not in snap.case
+
+
+def test_policy_in_force_on_that_date(conn):
+    for month, version in (("<", "v1"), (">=", "v2")):
+        case_id = conn.execute(f"SELECT id FROM cases WHERE opened_at {month} '2026-07-01' LIMIT 1").fetchone()[0]
+        assert Snapshot(conn, case_id).policy()["version"] == version
+
+
+def test_replay_resumes_without_repeating(conn):
+    agent = RulesAgent()
+    run = replay(conn, agent, limit=10)
+    replay(conn, agent, run_id=run, limit=25)
+    assert conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 25
+    agent.prompt_hash = "changed"
+    with pytest.raises(ValueError):
+        replay(conn, agent, run_id=run)
+
+
+def test_review_and_money(conn):
+    run = replay(conn, RulesAgent())
+    before = report(conn, run)
+    assert before["cases"] == 400 and 0 < before["agreed"] < 400
+    wrong = conn.execute("""SELECT c.id FROM decisions d JOIN cases c ON c.id = d.case_id
+        WHERE d.decision != c.human_decision LIMIT 1""").fetchone()[0]
+    conn.execute("INSERT INTO reviews VALUES (?, ?, 'agent')", (run, wrong))
+    after = report(conn, run)
+    assert after["agreed"] == before["agreed"] + 1
+
+    def at_risk(data):
+        return sum(s["wrong_approve_paise"] + s["wrong_reject_paise"] for s in data["segments"])
+
+    amount = conn.execute("SELECT amount_paise FROM cases WHERE id = ?", (wrong,)).fetchone()[0]
+    assert at_risk(before) - at_risk(after) == amount
+    assert regressions(conn, run, run) == []
+
+
+def test_gate():
+    assert gate("up to 500", 100, 100) == "automate"
+    assert gate("up to 500", 40, 40) == "suggest"  # too few cases to be sure
+    assert gate("up to 500", 20, 40) == "human"
+    assert gate("above 5000", 1000, 1000) == "human"
+    assert wilson(0, 0) == (0.0, 1.0)
+
+
+class FakeClient:
+    def __init__(self, *turns):
+        self.turns, self.requests = list(turns), []
+        self.beta = NS(messages=NS(create=self.create))
+
+    def create(self, **kwargs):
+        self.requests.append(json.loads(json.dumps(kwargs["messages"], default=vars)))
+        stop, blocks = self.turns.pop(0)
+        return NS(stop_reason=stop, content=blocks, usage=NS(input_tokens=10, output_tokens=2))
+
+
+def call(name, **data):
+    return NS(type="tool_use", id="t1", name=name, input=data)
+
+
+def test_claude_agent_reads_then_decides_without_future_data(conn):
+    client = FakeClient(("tool_use", [call("get_customer_history")]),
+                        ("tool_use", [call("submit_decision", decision="reject", reason="r")]))
+    result = ClaudeAgent(client=client).decide(Snapshot(conn, future_flagged(conn)))
+    assert (result.decision, result.lookups, result.input_tokens) == ("reject", ["get_customer_history"], 20)
+    assert "fraud_flag" not in json.dumps(client.requests)
+
+
+@pytest.mark.parametrize("turn", [("refusal", []), ("max_tokens", [call("submit_decision", decision="approve")]),
+                                  ("tool_use", [call("submit_decision", decision="yes")])])
+def test_claude_agent_escalates_on_bad_output(conn, turn):
+    assert ClaudeAgent(client=FakeClient(turn)).decide(Snapshot(conn, "C00000")).decision == "escalate"
