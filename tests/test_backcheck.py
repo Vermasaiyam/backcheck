@@ -98,15 +98,20 @@ class FakeClient:
         return NS(stop_reason=stop, content=blocks, usage=NS(input_tokens=10, output_tokens=2))
 
 
+def concludes(word):
+    return ("end_turn", [NS(type="text", text=json.dumps({"conclusion": word}))])
+
+
 def call(name, **data):
     return NS(type="tool_use", id="t1", name=name, input=data)
 
 
 def test_claude_agent_reads_then_decides_without_future_data(conn):
     client = FakeClient(("tool_use", [call("get_customer_history")]),
-                        ("tool_use", [call("submit_decision", decision="reject", reason="r")]))
+                        ("tool_use", [call("submit_decision", decision="reject", reason="r")]),
+                        concludes("reject"))
     result = ClaudeAgent(client=client).decide(Snapshot(conn, future_flagged(conn)))
-    assert (result.decision, result.lookups, result.input_tokens) == ("reject", ["get_customer_history"], 20)
+    assert (result.decision, result.lookups, result.input_tokens) == ("reject", ["get_customer_history"], 30)
     assert "fraud_flag" not in json.dumps(client.requests)
 
 
@@ -236,7 +241,8 @@ def test_claude_agent_through_the_real_sdk(conn):
     turns = [message({"type": "thinking", "thinking": "", "signature": "sig"},
                      {"type": "tool_use", "id": "a", "name": "get_order", "input": {}}),
              message({"type": "tool_use", "id": "b", "name": "submit_decision",
-                      "input": {"decision": "approve", "reason": "ok"}})]
+                      "input": {"decision": "approve", "reason": "ok"}}),
+             {**message({"type": "text", "text": '{"conclusion": "approve"}'}), "stop_reason": "end_turn"}]
     seen = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -264,6 +270,8 @@ def test_claude_agent_through_the_real_sdk(conn):
     assert body["fallbacks"] == "default" and "server-side-fallback" in headers["anthropic-beta"]
     assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
     assert [b["type"] for b in body["messages"][1]["content"]] == ["thinking", "tool_use"]
+    # The check sees only the reason, never the case.
+    assert seen[2][1]["messages"] == [{"role": "user", "content": "ok"}]
 
 
 def test_gemini_agent_reads_then_decides_without_future_data(conn):
@@ -275,16 +283,18 @@ def test_gemini_agent_reads_then_decides_without_future_data(conn):
         return NS(candidates=[NS(content=content, finish_reason="STOP")],
                   usage_metadata=NS(prompt_token_count=10, candidates_token_count=2, thoughts_token_count=3))
 
-    turns = [reply("get_customer_history", {}), reply("submit_decision", {"decision": "reject", "reason": "r"})]
+    check = NS(text='{"conclusion": "reject"}', usage_metadata=NS(
+        prompt_token_count=1, candidates_token_count=1, thoughts_token_count=None))
+    turns = [reply("get_customer_history", {}), reply("submit_decision", {"decision": "reject", "reason": "r"}), check]
     seen = []
 
     def generate_content(model, contents, config):
-        seen.append(list(contents))
+        seen.append(contents if isinstance(contents, str) else list(contents))
         return turns.pop(0)
 
     client = NS(models=NS(generate_content=generate_content))
     result = GeminiAgent(client=client).decide(Snapshot(conn, future_flagged(conn)))
-    assert (result.decision, result.input_tokens, result.output_tokens) == ("reject", 20, 10)
+    assert (result.decision, result.input_tokens, result.output_tokens) == ("reject", 21, 11)
     assert "fraud_flag" not in str(seen[1][1:])
     # The model's turn goes back untouched, signature included.
     assert seen[1][1].parts[0].thought_signature == b"sig"
@@ -325,3 +335,18 @@ def test_a_stopped_run_says_how_to_carry_on(conn, monkeypatch, target, capsys):
         cli.main(["--db", target, "versus", "--with", "gemini", "--limit", "3"])
     assert stop.value.code == 1
     assert "replay --agent gemini --run 2 --limit 3 --mix" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("second", [concludes("reject"), concludes("escalate"),
+                                    ("max_tokens", []), ("end_turn", [NS(type="text", text="not json")])])
+def test_a_decision_its_reason_does_not_support_goes_to_a_person(conn, second):
+    client = FakeClient(("tool_use", [call("submit_decision", decision="approve", reason="So reject.")]), second)
+    result = ClaudeAgent(client=client).decide(Snapshot(conn, "C00000"))
+    assert result.decision == "escalate" and result.reason.endswith("So reject.")
+
+
+def test_day_counts_are_calendar_days_before_the_request(conn):
+    conn.execute("INSERT INTO events (entity, entity_id, ts, kind, data) VALUES ('order', 'Oday', ?, 'delivered', '{}')",
+                 ("2026-03-01T23:00:00",))
+    conn.execute("INSERT INTO cases VALUES ('Cday', '2026-03-08T01:00:00', 'Uday', 'Oday', 'damaged', 100, 'm', 1, NULL)")
+    assert Snapshot(conn, "Cday").order()[0]["days_before_request"] == 7

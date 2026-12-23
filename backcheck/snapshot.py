@@ -1,5 +1,6 @@
 """The only way an agent reads the business: everything as it was when the case opened."""
 import json
+from datetime import date
 
 
 class Snapshot:
@@ -19,7 +20,11 @@ class Snapshot:
         rows = self._conn.execute(
             "SELECT ts, kind, data FROM events WHERE entity = ? AND entity_id = ? AND ts <= ? ORDER BY ts, id",
             (entity, entity_id, self._as_of))
-        return [{"ts": r["ts"], "kind": r["kind"], **json.loads(r["data"])} for r in rows]
+        # Date arithmetic is done here, so no model has to.
+        asked = date.fromisoformat(self._as_of[:10])
+        return [{"ts": r["ts"], "kind": r["kind"],
+                 "days_before_request": (asked - date.fromisoformat(r["ts"][:10])).days,
+                 **json.loads(r["data"])} for r in rows]
 
     def order(self):
         return self._events("order", self._order_id)

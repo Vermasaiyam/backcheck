@@ -104,6 +104,13 @@ History is an append-only `events` table. An agent reads it only through
 and never includes the human's decision. A test plants fraud flags dated after a case and checks they stay
 hidden.
 
+## Two guards on a model
+
+- Code counts the days between each event and the request, so the model does no date arithmetic.
+- A second request reads only the model's written reason. If it concludes something other than the recorded
+  decision, the case goes to a person. This costs one more request per case. It catches a mismatch, not a
+  reason that is wrong in the first place.
+
 ## Verdict rules
 
 | Verdict | Rule |
