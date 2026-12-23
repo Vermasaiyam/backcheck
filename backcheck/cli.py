@@ -20,6 +20,14 @@ def load_env(path=".env"):
                     os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 
+def stopped(error, agent, run_id, mixed_limit):
+    """Decided cases are already saved, so say how to carry on."""
+    again = f"backcheck replay --agent {agent} --run {run_id}"
+    if mixed_limit:
+        again += f" --limit {mixed_limit} --mix"
+    return f"Stopped: {str(error)[:300]}\nDecided cases are saved. Carry on with:\n  {again}\n"
+
+
 def main(argv=None):
     if argv is None:
         load_env()
@@ -70,7 +78,10 @@ def main(argv=None):
         run_id = start_run(conn, agent, args.run)
         # Printed first, so a run that stops half way can be picked up again.
         print(f"run {run_id} (resume with --run {run_id})", flush=True)
-        replay(conn, agent, run_id, args.repeats, args.limit, shadow, args.mix)
+        try:
+            replay(conn, agent, run_id, args.repeats, args.limit, shadow, args.mix)
+        except Exception as error:
+            parser.exit(1, stopped(error, args.agent, run_id, args.limit if args.mix else None))
         if shadow:
             for row in conn.execute("SELECT case_id, decision, reason FROM decisions WHERE run_id = ?", (run_id,)):
                 print(f"{row['case_id']}  {row['decision']:<9} {row['reason']}")
@@ -91,7 +102,9 @@ def main(argv=None):
                     conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
             conn.commit()
             if "auth" not in str(error).lower() and "api_key" not in str(error).lower():
-                raise
+                if len(runs) < 2:
+                    raise
+                parser.exit(1, stopped(error, args.model_agent, runs[-1], args.limit))
             parser.exit(2, f"No working credentials. Put {KEY_NAMES[args.model_agent]} in .env or the shell.\n")
         print(versus_text(compare(conn, *runs)))
     elif args.command == "report":

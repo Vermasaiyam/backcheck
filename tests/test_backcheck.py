@@ -301,3 +301,27 @@ def test_env_file_does_not_override_the_shell(tmp_path, monkeypatch):
     load_env(path)
     assert (os.environ["BC_A"], os.environ["BC_B"]) == ("1", "shell")
     monkeypatch.delenv("BC_A")
+
+
+def test_the_reason_is_asked_before_the_decision():
+    from backcheck.agents import TOOLS
+
+    submit = next(t for t in TOOLS if t["name"] == "submit_decision")
+    assert list(submit["input_schema"]["properties"]) == ["reason", "decision"]
+
+
+def test_a_stopped_run_says_how_to_carry_on(conn, monkeypatch, target, capsys):
+    from backcheck import agents, cli
+
+    class OutOfQuota(ClaudeAgent):
+        def __init__(self):
+            super().__init__(client=FakeClient())
+
+        def decide(self, snap):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    monkeypatch.setitem(agents.AGENTS, "gemini", OutOfQuota)
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--db", target, "versus", "--with", "gemini", "--limit", "3"])
+    assert stop.value.code == 1
+    assert "replay --agent gemini --run 2 --limit 3 --mix" in capsys.readouterr().err
