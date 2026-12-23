@@ -9,6 +9,8 @@ a decision, and is compared with what the human did. Each case type then gets a 
 > All data here is synthetic. The accuracy numbers show that the method works, not how any real
 > business or model would perform.
 
+![The BackCheck dashboard: what it does, how a request is replayed, and the list of test runs](docs/dashboard.png)
+
 ## Run it
 
 ```bash

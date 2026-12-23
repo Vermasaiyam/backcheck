@@ -36,10 +36,10 @@ function describe(e: Event) {
 function Case({ run, c, next }: { run: number; c: Selected; next: string }) {
   const events = [...c.order, ...c.history].sort((a, b) => a.ts.localeCompare(b.ts));
   return (
-    <section aria-label={`Case ${c.id}`}>
-      <h1>{label(c.type)}, {rupees(c.amount_paise)}</h1>
+    <section className="sheet case" aria-label={`Case ${c.id}`}>
+      <h2>{label(c.type)}, {rupees(c.amount_paise)}</h2>
       <p className="muted">Case {c.id}, requested {day(c.opened_at)}</p>
-      <div className="versus">
+      <div className={`versus ${c.human === c.agent ? "same" : "differ"}`}>
         <div>Person decided<strong>{label(c.human)}</strong></div>
         <div>Agent proposed<strong>{label(c.agent)}</strong><span className="muted">{c.reason}</span></div>
       </div>
@@ -81,6 +81,11 @@ export default async function Review({ params, searchParams }: Props) {
   return (
     <>
       <Tabs run={run} at={all ? "all" : "review"} />
+      <h1>{all ? "Every decision" : "Where they disagreed"}</h1>
+      <p className="muted lead">
+        {all ? "Open any request to see what the agent knew, what it looked up and what it proposed."
+          : "Read the case as it stood that day and record who was right."}
+      </p>
       <p className="muted">
         {all ? `${queue.length} cases in case order` : `${done} of ${wrong} reviewed, largest amounts first`}
       </p>

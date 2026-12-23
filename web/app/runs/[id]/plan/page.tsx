@@ -2,6 +2,7 @@ import Link from "next/link";
 import { api, type Plan } from "../../../../lib/api";
 import { label, percent, rupees } from "../../../../lib/format";
 import { Tabs } from "../../../../lib/tabs";
+import { Choices } from "../../../../lib/ui";
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ bar?: string; min?: string }> };
 
@@ -31,19 +32,12 @@ export default async function PlanPage({ params, searchParams }: Props) {
         Choose how sure you need to be. A case type is switched on when it has enough cases and even the low end of
         its likely agreement reaches your bar. Amounts above ₹5,000 stay with a person at any bar.
       </p>
-      <form className="pick" method="get">
-        <label>How sure
-          <select name="bar" defaultValue={bar} key={bar}>
-            {BARS.map((b) => <option key={b} value={b}>At least {b}% agreement</option>)}
-          </select>
-        </label>
-        <label>Enough cases
-          <select name="min" defaultValue={min} key={min}>
-            {MINIMUMS.map((m) => <option key={m} value={m}>{m} or more</option>)}
-          </select>
-        </label>
-        <button>Update plan</button>
-      </form>
+      <div className="controls">
+        <Choices title="How sure do you need to be?" items={BARS.map((b) => (
+          { href: `/runs/${run}/plan?bar=${b}&min=${min}`, text: `${b}%`, on: b === bar }))} />
+        <Choices title="Fewest cases to trust a result" items={MINIMUMS.map((m) => (
+          { href: `/runs/${run}/plan?bar=${bar}&min=${m}`, text: String(m), on: m === min }))} />
+      </div>
       {share === 0 ? next && (
         <p>Closest: <strong>{label(next.type)}, ₹ {next.band}</strong>, which needs {next.needed} more cases, all correct.</p>
       ) : (
@@ -57,7 +51,7 @@ export default async function PlanPage({ params, searchParams }: Props) {
         <div><dt>Refund value handled</dt><dd>{rupees(plan.automated_paise)}</dd></div>
         <div><dt>Decided wrongly within it</dt><dd>{rupees(plan.wrong_paise)}</dd></div>
       </dl>
-      <div className="scroll">
+      <div className="scroll sheet">
         <table>
           <thead>
             <tr>

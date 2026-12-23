@@ -5,3 +5,8 @@ export const day = (iso: string) =>
   new Date(iso.replace(" ", "T") + "Z").toLocaleDateString("en-GB", {
     day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
   });
+export const agentName = (model: string) => {
+  if (model === "rules") return "Rules, no AI";
+  const words = model.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  return words.replace(/(\d) (\d)\b/, "$1.$2");
+};

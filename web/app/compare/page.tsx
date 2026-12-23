@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { api, type Comparison, type Run } from "../../lib/api";
-import { label, rupees } from "../../lib/format";
+import { agentName, label, rupees } from "../../lib/format";
+import { Choices } from "../../lib/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -31,22 +32,20 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
   return (
     <>
       <h1>Compare two runs</h1>
-      <p className="lead muted">Only the {data.cases} cases both runs decided are counted.</p>
-      <form className="pick">
+      <p className="lead muted">Put two agents side by side. Only the {data.cases} cases both of them decided are counted.</p>
+      <div className="controls pickers">
         {(["a", "b"] as const).map((name) => (
-          <label key={name}>
-            {name === "a" ? "First run" : "Second run"}
-            <select name={name} defaultValue={name === "a" ? first : second}>
-              {runs.map((r) => <option key={r.id} value={r.id}>Run {r.id}: {r.model}</option>)}
-            </select>
-          </label>
+          <Choices key={name} title={name === "a" ? "First run" : "Second run"} items={runs.map((r) => ({
+            href: `/compare?a=${name === "a" ? r.id : first}&b=${name === "b" ? r.id : second}`,
+            text: `${r.id} · ${agentName(r.model)}, ${r.cases}`,
+            on: r.id === (name === "a" ? first : second),
+          }))} />
         ))}
-        <button>Compare</button>
-      </form>
-      <div className="scroll">
+      </div>
+      <div className="scroll sheet">
         <table>
           <thead>
-            <tr><th></th><th>Run {data.a.run_id}: {data.a.model}</th><th>Run {data.b.run_id}: {data.b.model}</th></tr>
+            <tr><th></th><th>Run {data.a.run_id}: {agentName(data.a.model)}</th><th>Run {data.b.run_id}: {agentName(data.b.model)}</th></tr>
           </thead>
           <tbody>
             {rows.map(([name, value]) => (
@@ -57,7 +56,7 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
       </div>
       <h2>Cases they answered differently ({data.differ.length})</h2>
       {data.differ.length > 0 && (
-        <div className="scroll">
+        <div className="scroll sheet">
           <table>
             <thead>
               <tr><th>Case</th><th>Reason</th><th className="num">Amount</th><th>Person</th><th>First</th><th>Second</th><th>Why (second)</th></tr>
@@ -68,7 +67,7 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
                   <td><Link href={`/runs/${data.b.run_id}/review?case=${c.id}`}>{c.id}</Link></td>
                   <td>{label(c.type)}</td>
                   <td className="num">{rupees(c.amount_paise)}</td>
-                  <td>{c.human}</td><td>{c.a}</td><td>{c.b}</td><td>{c.b_reason}</td>
+                  <td>{label(c.human)}</td><td>{label(c.a)}</td><td>{label(c.b)}</td><td className="why" title={c.b_reason}><span>{c.b_reason}</span></td>
                 </tr>
               ))}
             </tbody>

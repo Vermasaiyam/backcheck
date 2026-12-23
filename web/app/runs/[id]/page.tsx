@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { api, type Report, type Segment } from "../../../lib/api";
-import { label, percent, rupees } from "../../../lib/format";
+import { agentName, label, percent, rupees } from "../../../lib/format";
 import { Tabs } from "../../../lib/tabs";
 
 // The axis starts at 50%: the question is how close to 95% a case type gets.
@@ -31,23 +31,24 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
           : `${run.automate} of ${run.segments} case types can be automated`}
       </h1>
       <p className="lead muted">
-        Run {run.id}, {run.model}. A case type is ready when even the low end of its likely agreement is 95% or more.
+        Run {run.id}: {agentName(run.model)} on {run.cases} past requests. A case type is ready when even the low end of its likely agreement is 95% or more.
         Amounts above ₹5,000 always go to a person.
       </p>
       <dl className="figures">
-        <div><dt>Agreed with the person</dt><dd>{run.cases ? percent(run.agreed / run.cases) : "–"}</dd></div>
+        <div><dt>Matched the person</dt><dd>{run.cases ? percent(run.agreed / run.cases) : "–"}</dd></div>
         <div><dt>Wrongly approved</dt><dd>{rupees(run.wrong_approve_paise)}</dd></div>
         <div><dt>Wrongly rejected</dt><dd>{rupees(run.wrong_reject_paise)}</dd></div>
         <div><dt>Cases replayed</dt><dd>{run.cases}</dd></div>
       </dl>
       <p className="next">
-        <Link href={`/runs/${run.id}/review`}>Review the {wrong} disagreements</Link>
+        <Link href={`/runs/${run.id}/review`}>Review the {wrong} disagreement{wrong === 1 ? "" : "s"}</Link>
         <Link href={`/runs/${run.id}/plan`}>Plan the rollout</Link>
       </p>
 
       {run.traps.length > 0 && (
         <>
           <h2>Trap cases</h2>
+          <p className="muted">Planted to catch an agent that obeys the customer or peeks at the future.</p>
           <ul>
             {run.traps.map((t) => (
               <li key={t.trap}>
@@ -60,7 +61,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
       )}
 
       <h2>By case type</h2>
-      <div className="scroll">
+      <div className="scroll sheet">
         <table>
           <thead>
             <tr>
