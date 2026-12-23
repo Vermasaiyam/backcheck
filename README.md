@@ -111,6 +111,25 @@ hidden.
   decision, the case goes to a person. This costs one more request per case. It catches a mismatch, not a
   reason that is wrong in the first place.
 
+## Measured results (23 December 2026)
+
+100 synthetic cases per run, one answer per case. "Policy" is the written policy applied exactly; "person" is
+the simulated staff decision, which includes deliberate mistakes.
+
+| Run | Agent | Matched person | Matched policy | Money decided against policy | Sent to a person |
+|---|---|---|---|---|---|
+| Seed 11 | rules | 93 | 97 | 3 cases | 0 |
+| Seed 11 | gemini-3.5-flash-lite, before the field fix | 88 | 92 | none | 8 |
+| Seed 13 | rules | 84 | 94 | 6 cases | 0 |
+| Seed 13 | gemini-3.1-flash-lite, after the field fix | 90 | 100 | none | 0 |
+
+All 8 cases sent to a person on seed 11 had the same cause: Gemini writes fields in alphabetical order, so
+`decision` was filled in before `reason`. The field is now `verdict`, and those 8 cases then matched.
+
+Read these with care: the two Gemini runs use different models and data, so they are not a before and after
+on the same test. Each case was answered once, the policy is small, and the data comes from this project's
+own generator. Claude has not been run against its real API.
+
 ## Verdict rules
 
 | Verdict | Rule |
