@@ -6,7 +6,8 @@ export const day = (iso: string) =>
     day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
   });
 export const agentName = (model: string) => {
-  if (model === "rules") return "Rules, no AI";
+  if (model === "rules") return "Simple rules, no AI";
+  if (model === "policy") return "Full policy rules, no AI";
   const words = model.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
   return words.replace(/(\d) (\d)\b/, "$1.$2");
 };

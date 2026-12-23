@@ -11,6 +11,20 @@ a decision, and is compared with what the human did. Each case type then gets a 
 
 ![The BackCheck dashboard: what it does, how a request is replayed, and the list of test runs](docs/dashboard.png)
 
+## See the demo (no key needed)
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -e '.[test]'
+.venv/bin/backcheck demo                                   # builds demo.db
+BACKCHECK_DB=demo.db .venv/bin/uvicorn backcheck.api:app   # first terminal
+cd web && npm ci && npm run dev                            # second terminal, http://127.0.0.1:3000
+```
+
+It holds three finished runs: simple rules and the full written policy on 1,500 requests, and a recording of
+real `gemini-3.1-flash-lite` answers on 100 of them. At a 95% bar nothing is ready, because the simulated staff
+make mistakes; at 90% the full-policy agent could take 405 of 1,500. Mark who was right on the disagreements
+and the plan changes.
+
 ## Run it
 
 ```bash

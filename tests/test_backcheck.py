@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from backcheck import db
-from backcheck.agents import ClaudeAgent, GeminiAgent, Result, RulesAgent
+from backcheck.agents import ClaudeAgent, GeminiAgent, PolicyAgent, Result, RulesAgent
 from backcheck.generate import generate
 from backcheck.replay import pick, replay
 from backcheck.report import compare, cost_usd, gate, regressions, report, traps, versus_text, wilson
@@ -192,17 +192,6 @@ def test_versus_without_credentials_leaves_no_empty_run(conn, monkeypatch, targe
     assert [r[0] for r in conn.execute("SELECT agent FROM runs")] == ["rules"]
 
 
-class PolicyAgent(RulesAgent):
-    """Follows the written policy exactly, using only what a Snapshot shows."""
-
-    def decide(self, snap):
-        history = {e["kind"] for e in snap.customer_history()}
-        refunds = [e for e in snap.customer_history() if e["kind"] == "refund"]
-        if "fraud_flag" in history or len(refunds) >= 3:
-            return Result("reject", "history")
-        return super().decide(snap)
-
-
 def test_a_perfect_agent_scores_100_when_people_make_no_mistakes(tmp_path):
     """The ceiling: the tools show enough to decide every case, and the scoring loses none."""
     conn = db.connect(tmp_path / "clean.db")
@@ -381,3 +370,13 @@ def test_csv_and_all_cases(conn, monkeypatch, target):
     every = client.get(f"/api/runs/{run}/disagreements?show=all").json()
     assert len(every["queue"]) == 5 and every["selected"]["lookups"] == ["policy"]
     assert client.get(f"/api/runs/{run}/plan?bar=101").status_code == 422
+
+
+def test_demo_data_replays_the_recorded_gemini_run(tmp_path):
+    from backcheck import demo
+
+    conn = db.connect(tmp_path / "demo.db")
+    gemini, rules, policy = demo.build(conn)
+    scored = report(conn, gemini)
+    assert (scored["cases"], scored["agreed"]) == (100, 90)
+    assert report(conn, rules)["agreed"] < report(conn, policy)["agreed"] < 1500  # people make mistakes

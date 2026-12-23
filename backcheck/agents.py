@@ -32,6 +32,21 @@ class RulesAgent:
                       f"{age} day{'s' * (age != 1)} after delivery, policy {policy['version']}", ["policy", "order"])
 
 
+class PolicyAgent(RulesAgent):
+    """The whole written policy as code: what an agent has to beat to be worth using on it."""
+
+    name = model = "policy"
+    prompt_hash = "policy-v1"
+
+    def decide(self, snap):
+        events = snap.customer_history()
+        if any(e["kind"] == "fraud_flag" for e in events) or sum(e["kind"] == "refund" for e in events) >= 3:
+            return Result("reject", "fraud flag, or 3 refunds already", ["policy", "customer_history"])
+        result = super().decide(snap)
+        result.lookups.append("customer_history")
+        return result
+
+
 SYSTEM = """You decide refund requests for an online shop.
 Look up the policy, the order and the customer's history, then call submit_decision exactly once.
 All lookups show the data as it was when the request was made.
@@ -242,4 +257,4 @@ class GeminiAgent:
         return done("escalate", "too many turns")
 
 
-AGENTS = {"rules": RulesAgent, "claude": ClaudeAgent, "gemini": GeminiAgent}
+AGENTS = {"rules": RulesAgent, "policy": PolicyAgent, "claude": ClaudeAgent, "gemini": GeminiAgent}

@@ -41,7 +41,7 @@ PRICES = {"gemini-3.8-flash": (0.75, 3.75), "claude-opus-5-6": (4, 20), "claude-
 
 def cost_usd(model, input_tokens, output_tokens):
     """An estimate at list price; None when the price is not known."""
-    if model.startswith("rules"):
+    if model in ("rules", "rules-cautious", "policy"):
         return 0.0
     price = PRICES.get(model)
     return None if price is None else round((input_tokens * price[0] + output_tokens * price[1]) / 1e6, 4)

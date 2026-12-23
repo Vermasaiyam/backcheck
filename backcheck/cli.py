@@ -1,7 +1,7 @@
 import argparse
 import os
 
-from . import db
+from . import db, demo
 from .agents import AGENTS
 from .generate import generate
 from .replay import replay, start_run
@@ -44,6 +44,7 @@ def main(argv=None):
         p.add_argument("--limit", type=int, help="only the first N cases")
         p.add_argument("--repeats", type=int, default=1)
         p.add_argument("--mix", action="store_true", help="with --limit: the same case pick as versus")
+    sub.add_parser("demo", help="a ready dataset with three finished runs, in demo.db; needs no key")
     sub.add_parser("report").add_argument("run", type=int)
     cmp_parser = sub.add_parser("compare", help="cases that got worse between two runs")
     cmp_parser.add_argument("old", type=int)
@@ -65,6 +66,13 @@ def main(argv=None):
         except Exception as error:
             parser.exit(2, f"{args.model_agent} is not reachable: {error}\nPut {KEY_NAMES[args.model_agent]} in .env or the shell.\n")
         print(f"ok: {agent.model} answers with these credentials")
+        return
+    if args.command == "demo":
+        path = "demo.db" if args.db == db.DB_PATH else args.db
+        if os.path.exists(path):
+            parser.error(f"{path} already exists; delete it first")
+        demo.build(db.connect(path))
+        print(f"created {path}. Show it with:\n  BACKCHECK_DB={path} uvicorn backcheck.api:app")
         return
     conn = db.connect(args.db)
     if args.command == "generate" and conn.execute("SELECT 1 FROM cases LIMIT 1").fetchone():
