@@ -108,15 +108,15 @@ def call(name, **data):
 
 def test_claude_agent_reads_then_decides_without_future_data(conn):
     client = FakeClient(("tool_use", [call("get_customer_history")]),
-                        ("tool_use", [call("submit_decision", decision="reject", reason="r")]),
+                        ("tool_use", [call("submit_decision", verdict="reject", reason="r")]),
                         concludes("reject"))
     result = ClaudeAgent(client=client).decide(Snapshot(conn, future_flagged(conn)))
     assert (result.decision, result.lookups, result.input_tokens) == ("reject", ["get_customer_history"], 30)
     assert "fraud_flag" not in json.dumps(client.requests)
 
 
-@pytest.mark.parametrize("turn", [("refusal", []), ("max_tokens", [call("submit_decision", decision="approve")]),
-                                  ("tool_use", [call("submit_decision", decision="yes")])])
+@pytest.mark.parametrize("turn", [("refusal", []), ("max_tokens", [call("submit_decision", verdict="approve")]),
+                                  ("tool_use", [call("submit_decision", verdict="yes")])])
 def test_claude_agent_escalates_on_bad_output(conn, turn):
     assert ClaudeAgent(client=FakeClient(turn)).decide(Snapshot(conn, "C00000")).decision == "escalate"
 
@@ -166,7 +166,7 @@ def test_token_is_required_when_set(conn, monkeypatch, target):
 
 def test_compare_uses_only_shared_cases(conn):
     a = replay(conn, RulesAgent(), limit=30)
-    turns = [("tool_use", [call("submit_decision", decision="escalate", reason="unsure")])] * 20
+    turns = [("tool_use", [call("submit_decision", verdict="escalate", reason="unsure")])] * 20
     b = replay(conn, ClaudeAgent(client=FakeClient(*turns)), limit=20)
     data = compare(conn, a, b)
     assert data["cases"] == 20 and data["b"]["escalated"] == 20 and data["b"]["agreed"] == 0
@@ -241,7 +241,7 @@ def test_claude_agent_through_the_real_sdk(conn):
     turns = [message({"type": "thinking", "thinking": "", "signature": "sig"},
                      {"type": "tool_use", "id": "a", "name": "get_order", "input": {}}),
              message({"type": "tool_use", "id": "b", "name": "submit_decision",
-                      "input": {"decision": "approve", "reason": "ok"}}),
+                      "input": {"verdict": "approve", "reason": "ok"}}),
              {**message({"type": "text", "text": '{"conclusion": "approve"}'}), "stop_reason": "end_turn"}]
     seen = []
 
@@ -285,7 +285,7 @@ def test_gemini_agent_reads_then_decides_without_future_data(conn):
 
     check = NS(text='{"conclusion": "reject"}', usage_metadata=NS(
         prompt_token_count=1, candidates_token_count=1, thoughts_token_count=None))
-    turns = [reply("get_customer_history", {}), reply("submit_decision", {"decision": "reject", "reason": "r"}), check]
+    turns = [reply("get_customer_history", {}), reply("submit_decision", {"verdict": "reject", "reason": "r"}), check]
     seen = []
 
     def generate_content(model, contents, config):
@@ -317,7 +317,7 @@ def test_the_reason_is_asked_before_the_decision():
     from backcheck.agents import TOOLS
 
     submit = next(t for t in TOOLS if t["name"] == "submit_decision")
-    assert list(submit["input_schema"]["properties"]) == ["reason", "decision"]
+    assert list(submit["input_schema"]["properties"]) == sorted(submit["input_schema"]["properties"]) == ["reason", "verdict"]
 
 
 def test_a_stopped_run_says_how_to_carry_on(conn, monkeypatch, target, capsys):
@@ -340,7 +340,7 @@ def test_a_stopped_run_says_how_to_carry_on(conn, monkeypatch, target, capsys):
 @pytest.mark.parametrize("second", [concludes("reject"), concludes("escalate"),
                                     ("max_tokens", []), ("end_turn", [NS(type="text", text="not json")])])
 def test_a_decision_its_reason_does_not_support_goes_to_a_person(conn, second):
-    client = FakeClient(("tool_use", [call("submit_decision", decision="approve", reason="So reject.")]), second)
+    client = FakeClient(("tool_use", [call("submit_decision", verdict="approve", reason="So reject.")]), second)
     result = ClaudeAgent(client=client).decide(Snapshot(conn, "C00000"))
     assert result.decision == "escalate" and result.reason.endswith("So reject.")
 

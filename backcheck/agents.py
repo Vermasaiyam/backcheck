@@ -52,10 +52,11 @@ TOOLS = [
     _tool("get_order", "Events of the order in this request."),
     _tool("get_customer_history", "Past events of the customer who made this request."),
     _tool("submit_decision", "Record your proposed decision. Nothing is executed.",
-          # Reason first: asked for the decision first, a model can answer and then talk itself out of it.
+          # Reason first. Gemini writes fields in alphabetical order, so the answer's name must sort after
+          # "reason": called "decision", it was written before the reasoning.
           {"reason": {"type": "string", "description": "Check each policy rule, then conclude."},
-           "decision": {"type": "string", "enum": ["approve", "reject", "escalate"],
-                        "description": "Must match the conclusion of the reason."}}),
+           "verdict": {"type": "string", "enum": ["approve", "reject", "escalate"],
+                       "description": "Must match the conclusion of the reason."}}),
 ]
 
 
@@ -129,7 +130,7 @@ class ClaudeAgent:
                 if block.type != "tool_use":
                     continue
                 if block.name == "submit_decision":
-                    decision = block.input.get("decision")
+                    decision = block.input.get("verdict")
                     if decision not in ("approve", "reject", "escalate"):
                         return done("escalate", "invalid decision from model")
 
@@ -215,7 +216,7 @@ class GeminiAgent:
             for call in calls:
                 if call.name == "submit_decision":
                     args = call.args or {}
-                    if args.get("decision") not in ("approve", "reject", "escalate"):
+                    if args.get("verdict") not in ("approve", "reject", "escalate"):
                         return done("escalate", "invalid decision from model")
 
                     def read_conclusion(reason):
@@ -229,7 +230,7 @@ class GeminiAgent:
                         tokens_out += (used.candidates_token_count or 0) + (used.thoughts_token_count or 0)
                         return conclusion_of(second.text)
 
-                    return done(*checked(args["decision"], str(args.get("reason", "")), read_conclusion))
+                    return done(*checked(args["verdict"], str(args.get("reason", "")), read_conclusion))
                 if call.name in readers:
                     lookups.append(call.name)
                     output = {"result": readers[call.name]()}
