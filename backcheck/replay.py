@@ -6,8 +6,8 @@ from .snapshot import Snapshot
 
 def start_run(conn, agent, run_id=None):
     if run_id is None:
-        run_id = conn.execute("INSERT INTO runs (agent, model, prompt_hash) VALUES (?, ?, ?)",
-                              (agent.name, agent.model, agent.prompt_hash)).lastrowid
+        run_id = conn.execute("INSERT INTO runs (agent, model, prompt_hash) VALUES (?, ?, ?) RETURNING id",
+                              (agent.name, agent.model, agent.prompt_hash)).fetchone()[0]
         conn.commit()
         return run_id
     row = conn.execute("SELECT agent, model, prompt_hash FROM runs WHERE id = ?", (run_id,)).fetchone()
@@ -22,7 +22,7 @@ def replay(conn, agent, run_id=None, repeats=1, limit=None, shadow=False):
     condition = "IS NULL" if shadow else "IS NOT NULL"
     ids = [r[0] for r in conn.execute(
         f"SELECT id FROM cases WHERE human_decision {condition} ORDER BY id LIMIT ?",
-        (-1 if limit is None else limit,))]
+        (2**62 if limit is None else limit,))]
     done = {(r[0], r[1]) for r in conn.execute("SELECT case_id, repeat FROM decisions WHERE run_id = ?", (run_id,))}
     for case_id in ids:
         for repeat in range(repeats):

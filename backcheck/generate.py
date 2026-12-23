@@ -73,5 +73,5 @@ def generate(conn, count=1500, undecided=20, seed=7):
 
         message = INJECTION if rng.random() < 0.02 else f"Please refund my order, reason: {kind.replace('_', ' ')}."
         conn.execute("INSERT INTO cases VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (case_id, ts(opened), customer_id, order_id, kind, amount, message, has_photo, decision))
+                     (case_id, ts(opened), customer_id, order_id, kind, amount, message, int(has_photo), decision))
     conn.commit()

@@ -88,6 +88,44 @@ def regressions(conn, old_run, new_run):
     return [c for c in scored_cases(conn, new_run) if not c["agreed"] and old.get(c["id"])]
 
 
+def compare(conn, run_a, run_b):
+    """Two runs on the cases both of them decided."""
+    a = {c["id"]: c for c in scored_cases(conn, run_a)}
+    b = {c["id"]: c for c in scored_cases(conn, run_b)}
+    shared = sorted(a.keys() & b.keys())
+
+    def side(run_id, cases):
+        info = conn.execute("SELECT model FROM runs WHERE id = ?", (run_id,)).fetchone()
+        wrong = [c for c in (cases[i] for i in shared) if not c["agreed"]]
+        tokens = [r for r in conn.execute(
+            "SELECT case_id, input_tokens + output_tokens, seconds FROM decisions WHERE run_id = ?", (run_id,))
+            if r[0] in cases and r[0] in b and r[0] in a]
+        return {"run_id": run_id, "model": info[0], "agreed": len(shared) - len(wrong),
+                "wrong_approve_paise": sum(c["amount_paise"] for c in wrong if c["agent"] == "approve"),
+                "wrong_reject_paise": sum(c["amount_paise"] for c in wrong if c["agent"] == "reject"),
+                "escalated": sum(a_["agent"] == "escalate" for a_ in (cases[i] for i in shared)),
+                "tokens": sum(r[1] for r in tokens), "seconds": round(sum(r[2] for r in tokens), 2)}
+
+    differ = [{"id": i, "type": a[i]["type"], "amount_paise": a[i]["amount_paise"], "human": a[i]["human"],
+               "a": a[i]["agent"], "b": b[i]["agent"], "b_reason": b[i]["reason"]}
+              for i in shared if a[i]["agent"] != b[i]["agent"]]
+    return {"cases": len(shared), "a": side(run_a, a), "b": side(run_b, b), "differ": differ}
+
+
+def versus_text(data):
+    a, b, n = data["a"], data["b"], data["cases"]
+    rows = [("", a["model"], b["model"]),
+            ("agreed with human", f"{a['agreed']}/{n}", f"{b['agreed']}/{n}"),
+            ("wrong approvals (Rs)", f"{a['wrong_approve_paise'] // 100:,}", f"{b['wrong_approve_paise'] // 100:,}"),
+            ("wrong rejections (Rs)", f"{a['wrong_reject_paise'] // 100:,}", f"{b['wrong_reject_paise'] // 100:,}"),
+            ("escalated", a["escalated"], b["escalated"]), ("tokens", a["tokens"], b["tokens"]),
+            ("seconds", a["seconds"], b["seconds"])]
+    lines = [f"{label:<24}{str(x):>18}{str(y):>18}" for label, x, y in rows]
+    for c in data["differ"]:
+        lines.append(f"{c['id']} {c['type']}: human {c['human']}, {a['model']} {c['a']}, {b['model']} {c['b']}")
+    return "\n".join(lines)
+
+
 def to_text(data):
     lines = [f"Run {data['run_id']}: agreed on {data['agreed']} of {data['cases']} cases "
              f"({data['input_tokens']} tokens in, {data['output_tokens']} out, {data['seconds']}s)", "",

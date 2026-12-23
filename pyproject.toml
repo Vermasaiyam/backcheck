@@ -5,7 +5,8 @@ requires-python = ">=3.10"
 dependencies = ["anthropic>=2.25", "fastapi", "uvicorn", "mcp>=2"]
 
 [project.optional-dependencies]
-test = ["pytest", "httpx"]
+test = ["pytest", "httpx", "playwright"]
+postgres = ["psycopg[binary]"]
 
 [project.scripts]
 backcheck = "backcheck.cli:main"

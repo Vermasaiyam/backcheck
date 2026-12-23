@@ -1,4 +1,5 @@
 import json
+import os
 from types import SimpleNamespace as NS
 
 import pytest
@@ -7,15 +8,29 @@ from backcheck import db
 from backcheck.agents import ClaudeAgent, RulesAgent
 from backcheck.generate import generate
 from backcheck.replay import replay
-from backcheck.report import gate, regressions, report, wilson
+from backcheck.report import compare, gate, regressions, report, versus_text, wilson
 from backcheck.snapshot import Snapshot
 
 
 @pytest.fixture
-def conn(tmp_path):
-    c = db.connect(tmp_path / "t.db")
+def target(tmp_path):
+    """SQLite by default; set BACKCHECK_TEST_URL to run the same tests on Postgres."""
+    url = os.environ.get("BACKCHECK_TEST_URL")
+    if not url:
+        return str(tmp_path / "t.db")
+    c = db.connect(url)
+    c.execute("DROP TABLE reviews, decisions, runs, cases, policies, events")
+    c.commit()
+    c.close()
+    return url
+
+
+@pytest.fixture
+def conn(target):
+    c = db.connect(target)
     generate(c, count=400, undecided=5)
-    return c
+    yield c
+    c.close()
 
 
 def future_flagged(conn):
@@ -101,18 +116,18 @@ def test_claude_agent_escalates_on_bad_output(conn, turn):
     assert ClaudeAgent(client=FakeClient(turn)).decide(Snapshot(conn, "C00000")).decision == "escalate"
 
 
-def test_api_review_flow(conn, monkeypatch, tmp_path):
+def test_api_review_flow(conn, monkeypatch, target):
     from fastapi.testclient import TestClient
 
     from backcheck import api
 
-    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(db, "DB_PATH", target)
     run = replay(conn, RulesAgent())
     client = TestClient(api.app)
     first = client.get(f"/api/runs/{run}/disagreements").json()
-    case_id = first["items"][0]["id"]
+    case_id = first["selected"]["id"]
     assert client.post(f"/api/runs/{run}/reviews", json={"case_id": case_id, "right_side": "agent"}).status_code == 200
-    assert client.get(f"/api/runs/{run}/report").json()["agreed"] == 400 - first["total"] + 1
+    assert client.get(f"/api/runs/{run}/report").json()["agreed"] == 400 - len(first["queue"]) + 1
     assert client.post(f"/api/runs/{run}/reviews", json={"case_id": "nope", "right_side": "agent"}).status_code == 404
     assert client.get("/api/runs/999/report").status_code == 404
 
@@ -129,3 +144,26 @@ def test_mcp_tools_listed():
 
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert names == {"get_case", "get_policy", "get_order", "get_customer_history"}
+
+
+def test_token_is_required_when_set(conn, monkeypatch, target):
+    from fastapi.testclient import TestClient
+
+    from backcheck import api
+
+    monkeypatch.setattr(db, "DB_PATH", target)
+    monkeypatch.setenv("BACKCHECK_TOKEN", "s3cret")
+    client = TestClient(api.app)
+    assert client.get("/api/runs").status_code == 401
+    assert client.get("/api/runs", headers={"authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/api/runs", headers={"authorization": "Bearer s3cret"}).status_code == 200
+
+
+def test_compare_uses_only_shared_cases(conn):
+    a = replay(conn, RulesAgent(), limit=30)
+    turns = [("tool_use", [call("submit_decision", decision="escalate", reason="unsure")])] * 20
+    b = replay(conn, ClaudeAgent(client=FakeClient(*turns)), limit=20)
+    data = compare(conn, a, b)
+    assert data["cases"] == 20 and data["b"]["escalated"] == 20 and data["b"]["agreed"] == 0
+    assert (data["b"]["tokens"], data["a"]["tokens"]) == (240, 0)
+    assert len(data["differ"]) == 20 and "20/20" not in versus_text(data).split("\n")[1].split()[-1]

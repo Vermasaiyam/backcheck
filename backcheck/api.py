@@ -1,14 +1,37 @@
-"""Local API for the dashboard. It has no login: keep it on 127.0.0.1."""
-from typing import Literal
+"""API for the dashboard. Set BACKCHECK_TOKEN before it listens anywhere but 127.0.0.1."""
+import os
+import secrets
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import db
-from .report import disagreements, report
+from .report import compare, disagreements, report
 from .snapshot import Snapshot
 
 app = FastAPI(title="BackCheck")
+
+
+@app.middleware("http")
+async def require_token(request: Request, call_next):
+    token = os.environ.get("BACKCHECK_TOKEN")
+    sent = request.headers.get("authorization", "")
+    if token and not secrets.compare_digest(sent.encode(), f"Bearer {token}".encode()):
+        return JSONResponse({"detail": "missing or wrong token"}, status_code=401)
+    return await call_next(request)
+
+
+def database():
+    conn = db.connect()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+Db = Annotated[object, Depends(database)]
 
 
 class Review(BaseModel):
@@ -17,42 +40,61 @@ class Review(BaseModel):
 
 
 def _run(conn, run_id):
-    if conn.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone() is None:
+    row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
         raise HTTPException(404, "unknown run")
+    return dict(row)
+
+
+def _summary(conn, run):
+    data = report(conn, run["id"])
+    segments = data["segments"]
+    return {**run, "cases": data["cases"], "agreed": data["agreed"],
+            "wrong_approve_paise": sum(s["wrong_approve_paise"] for s in segments),
+            "wrong_reject_paise": sum(s["wrong_reject_paise"] for s in segments),
+            "automate": sum(s["gate"] == "automate" for s in segments), "segments": len(segments)}
 
 
 @app.get("/api/runs")
-def runs():
-    return [dict(r) for r in db.connect().execute("SELECT * FROM runs ORDER BY id DESC")]
+def runs(conn: Db):
+    rows = [dict(r) for r in conn.execute("SELECT * FROM runs ORDER BY id DESC")]
+    return [_summary(conn, r) for r in rows]
 
 
 @app.get("/api/runs/{run_id}/report")
-def run_report(run_id: int):
-    conn = db.connect()
-    _run(conn, run_id)
-    return report(conn, run_id)
+def run_report(run_id: int, conn: Db):
+    return {**_summary(conn, _run(conn, run_id)), "rows": report(conn, run_id)["segments"]}
+
+
+@app.get("/api/compare")
+def compare_runs(a: int, b: int, conn: Db):
+    _run(conn, a)
+    _run(conn, b)
+    return compare(conn, a, b)
 
 
 @app.get("/api/runs/{run_id}/disagreements")
-def run_disagreements(run_id: int, limit: int = 50):
-    conn = db.connect()
+def run_disagreements(run_id: int, conn: Db, type: str | None = None, case: str | None = None):
+    """The queue of disagreements, and everything known about the selected one."""
     _run(conn, run_id)
-    items = disagreements(conn, run_id)
-    page = items[:max(0, min(limit, 200))]
-    for item in page:
-        snap = Snapshot(conn, item["id"])
-        item.update(message=snap.case["message"], has_photo=snap.case["has_photo"],
-                    opened_at=snap.case["opened_at"], policy=snap.policy()["version"],
-                    order=snap.order(), history=snap.customer_history())
-    return {"total": len(items), "items": page}
+    queue = [c for c in disagreements(conn, run_id) if type in (None, c["type"])]
+    keys = ("id", "type", "amount_paise", "human", "agent", "review")
+    selected = next((c for c in queue if c["id"] == case), None)
+    if selected is None:
+        selected = next((c for c in queue if not c["review"]), queue[0] if queue else None)
+    if selected:
+        snap = Snapshot(conn, selected["id"])
+        selected = {**{k: selected[k] for k in (*keys, "reason")}, **snap.case,
+                    "policy": snap.policy(), "order": snap.order(), "history": snap.customer_history()}
+    return {"queue": [{k: c[k] for k in keys} for c in queue], "selected": selected}
 
 
 @app.post("/api/runs/{run_id}/reviews")
-def review(run_id: int, body: Review):
-    conn = db.connect()
+def review(run_id: int, body: Review, conn: Db):
     if conn.execute("SELECT 1 FROM decisions WHERE run_id = ? AND case_id = ?",
                     (run_id, body.case_id)).fetchone() is None:
         raise HTTPException(404, "that run has no decision for that case")
-    with conn:
-        conn.execute("INSERT OR REPLACE INTO reviews VALUES (?, ?, ?)", (run_id, body.case_id, body.right_side))
+    conn.execute("INSERT INTO reviews VALUES (?, ?, ?) ON CONFLICT (run_id, case_id) "
+                 "DO UPDATE SET right_side = excluded.right_side", (run_id, body.case_id, body.right_side))
+    conn.commit()
     return {"ok": True}

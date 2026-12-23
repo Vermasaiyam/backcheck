@@ -5,7 +5,7 @@ from . import db
 from .agents import AGENTS
 from .generate import generate
 from .replay import replay, start_run
-from .report import regressions, report, to_text
+from .report import compare, regressions, report, to_text, versus_text
 
 
 def main(argv=None):
@@ -25,11 +25,15 @@ def main(argv=None):
     cmp_parser = sub.add_parser("compare", help="cases that got worse between two runs")
     cmp_parser.add_argument("old", type=int)
     cmp_parser.add_argument("new", type=int)
+    vs = sub.add_parser("versus", help="rules against Claude on the same cases (costs money)")
+    vs.add_argument("--limit", type=int, default=20)
     args = parser.parse_args(argv)
 
     if args.command == "generate" and os.path.exists(args.db):
         parser.error(f"{args.db} already exists; delete it or pass --db")
     conn = db.connect(args.db)
+    if args.command == "generate" and conn.execute("SELECT 1 FROM cases LIMIT 1").fetchone():
+        parser.error("that database already has cases")
     if args.command == "generate":
         generate(conn, count=args.count, seed=args.seed)
         print(f"created {args.db}")
@@ -45,6 +49,19 @@ def main(argv=None):
                 print(f"{row['case_id']}  {row['decision']:<9} {row['reason']}")
         else:
             print(to_text(report(conn, run_id)))
+    elif args.command == "versus":
+        try:
+            challenger = AGENTS["claude"]()
+            runs = []
+            for agent in (AGENTS["rules"](), challenger):
+                runs.append(start_run(conn, agent))
+                print(f"run {runs[-1]}: {agent.model}", flush=True)
+                replay(conn, agent, runs[-1], limit=args.limit)
+        except Exception as error:
+            if "auth" not in str(error).lower() and "api_key" not in str(error).lower():
+                raise
+            parser.exit(2, "No Claude credentials. Set ANTHROPIC_API_KEY (or run: ant auth login), then try again.\n")
+        print(versus_text(compare(conn, *runs)))
     elif args.command == "report":
         print(to_text(report(conn, args.run)))
     else:
