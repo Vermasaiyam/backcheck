@@ -33,7 +33,8 @@ def gate(segment_band, agreed, n):
 
 
 # US dollars per million tokens, input and output.
-PRICES = {"claude-opus-5-6": (4, 20), "claude-sonnet-5-6": (2, 10), "claude-haiku-5-5": (0.10, 0.50)}
+# gemini-3.8-flash doubles on 1 January 2027. A free-tier key pays nothing.
+PRICES = {"gemini-3.8-flash": (0.75, 3.75), "claude-opus-5-6": (4, 20), "claude-sonnet-5-6": (2, 10), "claude-haiku-5-5": (0.10, 0.50)}
 
 
 def cost_usd(model, input_tokens, output_tokens):
@@ -161,7 +162,8 @@ def versus_text(data):
             ("cost (US$, about)", a["cost_usd"], b["cost_usd"])]
     for x, y in zip(a["traps"], b["traps"]):
         rows.append((f"trap: {x['trap']}"[:23], f"{x['agreed']}/{x['cases']}", f"{y['agreed']}/{y['cases']}"))
-    lines = [f"{label:<24}{str(x):>18}{str(y):>18}" for label, x, y in rows]
+    lines = [f"{label:<24}{'unknown' if x is None else x!s:>26}{'unknown' if y is None else y!s:>26}"
+             for label, x, y in rows]
     for c in data["differ"]:
         lines.append(f"{c['id']} {c['type']}: human {c['human']}, {a['model']} {c['a']}, {b['model']} {c['b']}")
     return "\n".join(lines)

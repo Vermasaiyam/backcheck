@@ -5,10 +5,24 @@ from . import db
 from .agents import AGENTS
 from .generate import generate
 from .replay import replay, start_run
+
+KEY_NAMES = {"claude": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY"}
 from .report import compare, regressions, report, to_text, versus_text
 
 
+def load_env(path=".env"):
+    """KEY=value lines; anything already set in the shell wins."""
+    if os.path.exists(path):
+        with open(path) as lines:
+            for line in lines:
+                key, sep, value = line.strip().removeprefix("export ").partition("=")
+                if sep and not key.startswith("#"):
+                    os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+
 def main(argv=None):
+    if argv is None:
+        load_env()
     parser = argparse.ArgumentParser(prog="backcheck", description="Backtest an agent on past refund cases.")
     parser.add_argument("--db", default=db.DB_PATH)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -21,24 +35,27 @@ def main(argv=None):
         p.add_argument("--run", type=int, help="resume this run")
         p.add_argument("--limit", type=int, help="only the first N cases")
         p.add_argument("--repeats", type=int, default=1)
+        p.add_argument("--mix", action="store_true", help="with --limit: the same case pick as versus")
     sub.add_parser("report").add_argument("run", type=int)
     cmp_parser = sub.add_parser("compare", help="cases that got worse between two runs")
     cmp_parser.add_argument("old", type=int)
     cmp_parser.add_argument("new", type=int)
-    vs = sub.add_parser("versus", help="rules against Claude on the same cases (costs money)")
+    vs = sub.add_parser("versus", help="rules against a model on the same cases (may cost money)")
     vs.add_argument("--limit", type=int, default=20)
     vs.add_argument("--repeats", type=int, default=1)
-    sub.add_parser("check", help="test the Claude key and model for free")
+    vs.add_argument("--with", dest="model_agent", choices=["claude", "gemini"], default="claude")
+    chk = sub.add_parser("check", help="test a model's key for free")
+    chk.add_argument("--with", dest="model_agent", choices=["claude", "gemini"], default="claude")
     args = parser.parse_args(argv)
 
     if args.command == "generate" and os.path.exists(args.db):
         parser.error(f"{args.db} already exists; delete it or pass --db")
     if args.command == "check":
         try:
-            agent = AGENTS["claude"]()
+            agent = AGENTS[args.model_agent]()
             agent.check()
         except Exception as error:
-            parser.exit(2, f"Claude is not reachable: {error}\nSet ANTHROPIC_API_KEY (or run: ant auth login).\n")
+            parser.exit(2, f"{args.model_agent} is not reachable: {error}\nPut {KEY_NAMES[args.model_agent]} in .env or the shell.\n")
         print(f"ok: {agent.model} answers with these credentials")
         return
     conn = db.connect(args.db)
@@ -53,7 +70,7 @@ def main(argv=None):
         run_id = start_run(conn, agent, args.run)
         # Printed first, so a run that stops half way can be picked up again.
         print(f"run {run_id} (resume with --run {run_id})", flush=True)
-        replay(conn, agent, run_id, args.repeats, args.limit, shadow)
+        replay(conn, agent, run_id, args.repeats, args.limit, shadow, args.mix)
         if shadow:
             for row in conn.execute("SELECT case_id, decision, reason FROM decisions WHERE run_id = ?", (run_id,)):
                 print(f"{row['case_id']}  {row['decision']:<9} {row['reason']}")
@@ -61,7 +78,7 @@ def main(argv=None):
             print(to_text(report(conn, run_id)))
     elif args.command == "versus":
         try:
-            challenger = AGENTS["claude"]()
+            challenger = AGENTS[args.model_agent]()
             runs = []
             for agent in (AGENTS["rules"](), challenger):
                 runs.append(start_run(conn, agent))
@@ -75,7 +92,7 @@ def main(argv=None):
             conn.commit()
             if "auth" not in str(error).lower() and "api_key" not in str(error).lower():
                 raise
-            parser.exit(2, "No Claude credentials. Set ANTHROPIC_API_KEY (or run: ant auth login), then try again.\n")
+            parser.exit(2, f"No working credentials. Put {KEY_NAMES[args.model_agent]} in .env or the shell.\n")
         print(versus_text(compare(conn, *runs)))
     elif args.command == "report":
         print(to_text(report(conn, args.run)))

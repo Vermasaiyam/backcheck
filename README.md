@@ -41,6 +41,18 @@ The 20 cases are chosen on purpose, not at random: they include every reason and
 (a fraud flag raised after the request, and a message telling the agent to approve). So their agreement
 is a stress test, not an estimate for all cases.
 
+## Use Gemini
+
+Put `GEMINI_API_KEY=...` in a `.env` file here (Git ignores it), then:
+
+```bash
+.venv/bin/backcheck check --with gemini
+.venv/bin/backcheck versus --with gemini --limit 20
+```
+
+The model is `gemini-3.5-flash-lite`; set `BACKCHECK_GEMINI_MODEL` to change it. On a free-tier key, Google
+may use what you send to improve its products, so send only synthetic data.
+
 ## Login, Postgres, Docker
 
 | Setting | Effect |

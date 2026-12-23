@@ -114,4 +114,74 @@ class ClaudeAgent:
         return done("escalate", "too many turns")
 
 
-AGENTS = {"rules": RulesAgent, "claude": ClaudeAgent}
+class GeminiAgent:
+    """The same prompt and tools as ClaudeAgent, on Google's API."""
+
+    name = "gemini"
+    prompt_hash = ClaudeAgent.prompt_hash
+
+    def __init__(self, client=None, model=None, max_turns=6):
+        from google import genai
+        from google.genai import types
+
+        self.types = types
+        # Free-tier limits are low, so wait and retry when told to slow down.
+        self.client = client or genai.Client(http_options=types.HttpOptions(
+            timeout=120_000, retry_options=types.HttpRetryOptions(
+                attempts=8, initial_delay=5, max_delay=60, http_status_codes=[429, 500, 502, 503, 504])))
+        self.model = model or os.environ.get("BACKCHECK_GEMINI_MODEL", "gemini-3.5-flash-lite")
+        self.max_turns = max_turns
+        declarations = [types.FunctionDeclaration(
+            name=t["name"], description=t["description"], parameters_json_schema=t["input_schema"]) for t in TOOLS]
+        self.config = types.GenerateContentConfig(
+            system_instruction=SYSTEM,
+            tools=[types.Tool(function_declarations=declarations)],
+            # Every turn must be a tool call, and this code runs the tools, not the SDK.
+            tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="ANY")),
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
+
+    def check(self):
+        """Proves the key and model work. Counting tokens is free."""
+        return self.client.models.count_tokens(model=self.model, contents="ping").total_tokens
+
+    def decide(self, snap):
+        types = self.types
+        lookups, tokens_in, tokens_out = [], 0, 0
+
+        def done(decision, reason):
+            return Result(decision, reason, lookups, tokens_in, tokens_out)
+
+        readers = {"get_policy": snap.policy, "get_order": snap.order,
+                   "get_customer_history": snap.customer_history}
+        contents = [types.Content(role="user", parts=[types.Part(text="Refund request:\n" + json.dumps(snap.case))])]
+        for _ in range(self.max_turns):
+            response = self.client.models.generate_content(model=self.model, contents=contents, config=self.config)
+            usage = response.usage_metadata
+            tokens_in += usage.prompt_token_count or 0
+            tokens_out += (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
+            candidate = response.candidates[0] if response.candidates else None
+            parts = (candidate.content.parts if candidate and candidate.content else None) or []
+            calls = [p.function_call for p in parts if p.function_call]
+            if not calls:
+                return done("escalate", f"model stopped: {candidate.finish_reason if candidate else 'blocked'}")
+            # Sent back whole: it carries the thought signatures.
+            contents.append(candidate.content)
+            results = []
+            for call in calls:
+                if call.name == "submit_decision":
+                    args = call.args or {}
+                    if args.get("decision") not in ("approve", "reject", "escalate"):
+                        return done("escalate", "invalid decision from model")
+                    return done(args["decision"], str(args.get("reason", "")))
+                if call.name in readers:
+                    lookups.append(call.name)
+                    output = {"result": readers[call.name]()}
+                else:
+                    output = {"error": "unknown tool"}
+                results.append(types.Part(function_response=types.FunctionResponse(
+                    id=call.id, name=call.name, response=output)))
+            contents.append(types.Content(role="user", parts=results))
+        return done("escalate", "too many turns")
+
+
+AGENTS = {"rules": RulesAgent, "claude": ClaudeAgent, "gemini": GeminiAgent}

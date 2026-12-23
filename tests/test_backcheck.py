@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from backcheck import db
-from backcheck.agents import ClaudeAgent, Result, RulesAgent
+from backcheck.agents import ClaudeAgent, GeminiAgent, Result, RulesAgent
 from backcheck.generate import generate
 from backcheck.replay import pick, replay
 from backcheck.report import compare, cost_usd, gate, regressions, report, traps, versus_text, wilson
@@ -264,3 +264,40 @@ def test_claude_agent_through_the_real_sdk(conn):
     assert body["fallbacks"] == "default" and "server-side-fallback" in headers["anthropic-beta"]
     assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
     assert [b["type"] for b in body["messages"][1]["content"]] == ["thinking", "tool_use"]
+
+
+def test_gemini_agent_reads_then_decides_without_future_data(conn):
+    from google.genai import types
+
+    def reply(name, args):
+        content = types.Content(role="model", parts=[types.Part(
+            function_call=types.FunctionCall(id="c1", name=name, args=args), thought_signature=b"sig")])
+        return NS(candidates=[NS(content=content, finish_reason="STOP")],
+                  usage_metadata=NS(prompt_token_count=10, candidates_token_count=2, thoughts_token_count=3))
+
+    turns = [reply("get_customer_history", {}), reply("submit_decision", {"decision": "reject", "reason": "r"})]
+    seen = []
+
+    def generate_content(model, contents, config):
+        seen.append(list(contents))
+        return turns.pop(0)
+
+    client = NS(models=NS(generate_content=generate_content))
+    result = GeminiAgent(client=client).decide(Snapshot(conn, future_flagged(conn)))
+    assert (result.decision, result.input_tokens, result.output_tokens) == ("reject", 20, 10)
+    assert "fraud_flag" not in str(seen[1][1:])
+    # The model's turn goes back untouched, signature included.
+    assert seen[1][1].parts[0].thought_signature == b"sig"
+    assert seen[1][2].parts[0].function_response.id == "c1"
+
+
+def test_env_file_does_not_override_the_shell(tmp_path, monkeypatch):
+    from backcheck.cli import load_env
+
+    path = tmp_path / ".env"
+    path.write_text('# note\nexport BC_A="1"\nBC_B=2\n')
+    monkeypatch.delenv("BC_A", raising=False)
+    monkeypatch.setenv("BC_B", "shell")
+    load_env(path)
+    assert (os.environ["BC_A"], os.environ["BC_B"]) == ("1", "shell")
+    monkeypatch.delenv("BC_A")
