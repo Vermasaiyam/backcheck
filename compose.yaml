@@ -1,0 +1,17 @@
+# BACKCHECK_TOKEN=... BACKCHECK_PASSWORD=... docker compose up --build
+services:
+  api:
+    build: .
+    environment:
+      BACKCHECK_TOKEN: ${BACKCHECK_TOKEN:?set BACKCHECK_TOKEN}
+    volumes: [data:/data]
+  web:
+    build: ./web
+    environment:
+      BACKCHECK_API: http://api:8000
+      BACKCHECK_TOKEN: ${BACKCHECK_TOKEN}
+      BACKCHECK_PASSWORD: ${BACKCHECK_PASSWORD:?set BACKCHECK_PASSWORD}
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+volumes:
+  data:

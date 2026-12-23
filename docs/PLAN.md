@@ -22,7 +22,9 @@ First workflow: refund approval. All data is synthetic.
 | Review | A person marks who was right on each disagreement |
 | Shadow | Undecided cases get a proposal, nothing is executed |
 | Interfaces | FastAPI (localhost), Next.js dashboard, MCP server with read-only lookups |
-| Storage | SQLite |
+| Storage | SQLite by default, Postgres by URL |
+| Login | Optional shared password (dashboard) and token (API) |
+| Deploy | Docker Compose; Terraform for one private AWS machine |
 
 ## Milestones
 1. Data, snapshot, and a test proving future data cannot be read
@@ -34,8 +36,6 @@ First workflow: refund approval. All data is synthetic.
 ## Left for later
 | Item | Add when |
 |---|---|
-| Postgres | More than one writer, or a real deployment |
-| Job queue (Temporal) | Replays no longer fit one process |
+| Job queue (Temporal) | Replays no longer fit one process (they already resume) |
 | pgvector policy search | Policies are too long to pass whole |
-| Terraform / AWS | There is somewhere real to deploy it |
-| Login | The API leaves localhost |
+| User accounts, HTTPS | More than one person uses a shared deployment |

@@ -30,6 +30,46 @@ export ANTHROPIC_API_KEY=...          # or: ant auth login
 
 The model is `claude-opus-5-6`; set `BACKCHECK_MODEL` to change it. A stopped run continues with `--run N`.
 
+To compare Claude with the free agent on the same cases, then look at the **Compare** page:
+
+```bash
+.venv/bin/backcheck versus --limit 20
+```
+
+## Login, Postgres, Docker
+
+| Setting | Effect |
+|---|---|
+| `BACKCHECK_PASSWORD` | The dashboard asks for this password (any user name) |
+| `BACKCHECK_TOKEN` | The API requires it; set the same value for the dashboard |
+| `BACKCHECK_DB` | A file path, or a `postgresql://` URL (`pip install -e '.[postgres]'`) |
+
+```bash
+BACKCHECK_TOKEN=change-me BACKCHECK_PASSWORD=change-me docker compose up --build
+docker compose exec api backcheck generate
+docker compose exec api backcheck replay
+```
+
+## Deploy to AWS
+
+[infra/main.tf](infra/main.tf) makes one machine with no way in from the internet. CI checks that the
+file is valid; **it has not been applied to a real account**, and applying it costs money.
+
+```bash
+aws ssm put-parameter --name /backcheck/secret --type SecureString --value "$(openssl rand -hex 24)"
+# push both images to ECR, then:
+cd infra && terraform init && terraform apply -var api_image=... -var web_image=...
+aws ssm start-session --target <instance_id> --document-name AWS-StartPortForwardingSession \
+  --parameters portNumber=3000,localPortNumber=3000
+```
+
+## Tests
+
+```bash
+.venv/bin/pytest                      # logic, API, agent loop
+cd web && npm run build && cd .. && .venv/bin/playwright install chromium && .venv/bin/pytest e2e
+```
+
 ## Other commands
 
 | Command | What it does |
@@ -60,7 +100,7 @@ A case counts as agreed only if every repeat agreed, or a reviewer marked the ag
 ## Limits
 
 - Refunds only, on synthetic data.
-- The API and dashboard have no login. Keep them on your own machine.
+- One shared password, no user accounts or HTTPS. Do not expose it to the internet.
 - The human decision is the yardstick until a reviewer says otherwise.
 
 See [docs/PLAN.md](docs/PLAN.md) for the design and what was left for later.

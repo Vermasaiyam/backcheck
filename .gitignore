@@ -5,3 +5,6 @@ node_modules/
 .next/
 .env*
 *.egg-info/
+infra/.terraform/
+infra/*.tfstate*
+infra/*.tfvars

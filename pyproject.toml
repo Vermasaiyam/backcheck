@@ -16,3 +16,4 @@ packages = ["backcheck"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+testpaths = ["tests"]

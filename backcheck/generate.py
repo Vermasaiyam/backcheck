@@ -14,11 +14,11 @@ def policy_body(window_days):
     return {
         "window_days": window_days,
         "rules": [
-            "Reject if the customer has a fraud_flag.",
+            "Reject if the customer is flagged for fraud.",
             "Reject if the customer already has 3 or more refunds in the previous 90 days.",
-            f"damaged, wrong_item: approve only within {window_days} days of delivery and with a photo.",
-            f"changed_mind: approve only within {window_days} days of delivery.",
-            "not_delivered: reject if the delivery was confirmed by OTP, otherwise approve.",
+            f"Damaged or wrong item: approve only within {window_days} days of delivery and with a photo.",
+            f"Changed mind: approve only within {window_days} days of delivery.",
+            "Not delivered: reject if the delivery was confirmed by OTP, otherwise approve.",
         ],
     }
 
