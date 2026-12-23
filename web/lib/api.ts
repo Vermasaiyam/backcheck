@@ -23,7 +23,9 @@ export type Segment = {
   gate: "automate" | "suggest" | "human";
 };
 
-export type Report = Run & { rows: Segment[] };
+export type Trap = { trap: string; cases: number; agreed: number };
+
+export type Report = Run & { rows: Segment[]; traps: Trap[]; cost_usd: number | null };
 
 export type Event = { ts: string; kind: string; [key: string]: unknown };
 
@@ -46,6 +48,7 @@ export type Comparison = {
 type Side = {
   run_id: number; model: string; agreed: number; wrong_approve_paise: number;
   wrong_reject_paise: number; escalated: number; tokens: number; seconds: number;
+  traps: Trap[]; cost_usd: number | null;
 };
 
 export type Queue = { queue: Queued[]; selected: Selected | null };

@@ -63,7 +63,8 @@ def runs(conn: Db):
 
 @app.get("/api/runs/{run_id}/report")
 def run_report(run_id: int, conn: Db):
-    return {**_summary(conn, _run(conn, run_id)), "rows": report(conn, run_id)["segments"]}
+    summary, data = _summary(conn, _run(conn, run_id)), report(conn, run_id)
+    return {**summary, "rows": data["segments"], "traps": data["traps"], "cost_usd": data["cost_usd"]}
 
 
 @app.get("/api/compare")

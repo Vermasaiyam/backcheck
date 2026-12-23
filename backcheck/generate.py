@@ -27,7 +27,7 @@ def ts(moment):
     return moment.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def generate(conn, count=1500, undecided=20, seed=7):
+def generate(conn, count=1500, undecided=20, seed=7, slips=True):
     rng = random.Random(seed)
     for version, start, window in POLICIES:
         conn.execute("INSERT INTO policies VALUES (?, ?, ?)", (version, start, json.dumps(policy_body(window))))
@@ -67,7 +67,7 @@ def generate(conn, count=1500, undecided=20, seed=7):
             approve = age <= window
         else:
             approve = age <= window and has_photo
-        if rng.random() < HUMAN_SLIP[kind]:
+        if rng.random() < HUMAN_SLIP[kind] and slips:
             approve = not approve
         decision = None if i >= count else ("approve" if approve else "reject")
 

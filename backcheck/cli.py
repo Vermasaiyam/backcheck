@@ -27,10 +27,20 @@ def main(argv=None):
     cmp_parser.add_argument("new", type=int)
     vs = sub.add_parser("versus", help="rules against Claude on the same cases (costs money)")
     vs.add_argument("--limit", type=int, default=20)
+    vs.add_argument("--repeats", type=int, default=1)
+    sub.add_parser("check", help="test the Claude key and model for free")
     args = parser.parse_args(argv)
 
     if args.command == "generate" and os.path.exists(args.db):
         parser.error(f"{args.db} already exists; delete it or pass --db")
+    if args.command == "check":
+        try:
+            agent = AGENTS["claude"]()
+            agent.check()
+        except Exception as error:
+            parser.exit(2, f"Claude is not reachable: {error}\nSet ANTHROPIC_API_KEY (or run: ant auth login).\n")
+        print(f"ok: {agent.model} answers with these credentials")
+        return
     conn = db.connect(args.db)
     if args.command == "generate" and conn.execute("SELECT 1 FROM cases LIMIT 1").fetchone():
         parser.error("that database already has cases")
@@ -56,7 +66,7 @@ def main(argv=None):
             for agent in (AGENTS["rules"](), challenger):
                 runs.append(start_run(conn, agent))
                 print(f"run {runs[-1]}: {agent.model}", flush=True)
-                replay(conn, agent, runs[-1], limit=args.limit)
+                replay(conn, agent, runs[-1], args.repeats, args.limit, mix=True)
         except Exception as error:
             # Don't leave runs with nothing in them on the dashboard.
             for run_id in runs:

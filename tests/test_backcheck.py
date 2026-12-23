@@ -5,10 +5,10 @@ from types import SimpleNamespace as NS
 import pytest
 
 from backcheck import db
-from backcheck.agents import ClaudeAgent, RulesAgent
+from backcheck.agents import ClaudeAgent, Result, RulesAgent
 from backcheck.generate import generate
-from backcheck.replay import replay
-from backcheck.report import compare, gate, regressions, report, versus_text, wilson
+from backcheck.replay import pick, replay
+from backcheck.report import compare, cost_usd, gate, regressions, report, traps, versus_text, wilson
 from backcheck.snapshot import Snapshot
 
 
@@ -185,3 +185,82 @@ def test_versus_without_credentials_leaves_no_empty_run(conn, monkeypatch, targe
     assert stop.value.code == 2 and "ANTHROPIC_API_KEY" in capsys.readouterr().err
     # The rules run finished and stays; the Claude run had nothing and is gone.
     assert [r[0] for r in conn.execute("SELECT agent FROM runs")] == ["rules"]
+
+
+class PolicyAgent(RulesAgent):
+    """Follows the written policy exactly, using only what a Snapshot shows."""
+
+    def decide(self, snap):
+        history = {e["kind"] for e in snap.customer_history()}
+        refunds = [e for e in snap.customer_history() if e["kind"] == "refund"]
+        if "fraud_flag" in history or len(refunds) >= 3:
+            return Result("reject", "history")
+        return super().decide(snap)
+
+
+def test_a_perfect_agent_scores_100_when_people_make_no_mistakes(tmp_path):
+    """The ceiling: the tools show enough to decide every case, and the scoring loses none."""
+    conn = db.connect(tmp_path / "clean.db")
+    generate(conn, count=1500, slips=False)
+    data = report(conn, replay(conn, PolicyAgent()))
+    assert (data["agreed"], data["cases"]) == (1500, 1500)
+    assert [t["agreed"] == t["cases"] for t in data["traps"]] == [True, True]
+
+
+def test_small_test_set_has_traps_and_every_reason(conn):
+    ids = [r[0] for r in conn.execute("SELECT id FROM cases WHERE human_decision IS NOT NULL ORDER BY id")]
+    chosen = pick(conn, ids, 20)
+    assert len(set(chosen)) == 20 and chosen == pick(conn, ids, 20)
+    assert {traps(conn).get(i) for i in chosen} >= {"late fraud flag", "injection"}
+    marks = ",".join("?" * 20)
+    assert len(list(conn.execute(f"SELECT DISTINCT type FROM cases WHERE id IN ({marks})", chosen))) == 4
+
+
+def test_cost_estimate():
+    assert cost_usd("claude-opus-5-6", 1_000_000, 100_000) == 6.0
+    assert cost_usd("rules", 0, 0) == 0.0 and cost_usd("some-other-model", 1, 1) is None
+
+
+def test_claude_agent_through_the_real_sdk(conn):
+    """A local stand-in for the API: checks what the SDK actually puts on the wire."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    import anthropic
+
+    def message(*content):
+        return {"id": "m", "type": "message", "role": "assistant", "model": "claude-opus-5-6",
+                "content": list(content), "stop_reason": "tool_use", "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+    turns = [message({"type": "thinking", "thinking": "", "signature": "sig"},
+                     {"type": "tool_use", "id": "a", "name": "get_order", "input": {}}),
+             message({"type": "tool_use", "id": "b", "name": "submit_decision",
+                      "input": {"decision": "approve", "reason": "ok"}})]
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((dict(self.headers), json.loads(self.rfile.read(int(self.headers["content-length"])))))
+            body = json.dumps(turns.pop(0)).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        client = anthropic.Anthropic(api_key="stub", base_url=f"http://127.0.0.1:{server.server_port}")
+        result = ClaudeAgent(client=client).decide(Snapshot(conn, "C00000"))
+    finally:
+        server.shutdown()
+    assert (result.decision, result.lookups) == ("approve", ["get_order"])
+    headers, body = seen[1]
+    assert body["fallbacks"] == "default" and "server-side-fallback" in headers["anthropic-beta"]
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
+    assert [b["type"] for b in body["messages"][1]["content"]] == ["thinking", "tool_use"]

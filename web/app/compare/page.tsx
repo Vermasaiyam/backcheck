@@ -25,6 +25,8 @@ export default async function Compare({ searchParams }: { searchParams: Promise<
     ["Passed to a person", (s) => s.escalated],
     ["Tokens used", (s) => s.tokens.toLocaleString("en-IN")],
     ["Time", (s) => `${s.seconds} s`],
+    ["Cost at list price", (s) => (s.cost_usd === null ? "unknown" : `US$${s.cost_usd}`)],
+    ["Trap cases decided like the person", (s) => s.traps.map((t) => `${t.agreed}/${t.cases}`).join(", ") || "none in this set"],
   ];
   return (
     <>

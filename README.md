@@ -33,8 +33,13 @@ The model is `claude-opus-5-6`; set `BACKCHECK_MODEL` to change it. A stopped ru
 To compare Claude with the free agent on the same cases, then look at the **Compare** page:
 
 ```bash
+.venv/bin/backcheck check               # free: is the key working?
 .venv/bin/backcheck versus --limit 20
 ```
+
+The 20 cases are chosen on purpose, not at random: they include every reason and both kinds of trap
+(a fraud flag raised after the request, and a message telling the agent to approve). So their agreement
+is a stress test, not an estimate for all cases.
 
 ## Login, Postgres, Docker
 

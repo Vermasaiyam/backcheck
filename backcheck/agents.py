@@ -69,6 +69,11 @@ class ClaudeAgent:
         self.effort = effort
         self.max_turns = max_turns
 
+    def check(self):
+        """Proves the key and model work. Counting tokens is free."""
+        return self.client.messages.count_tokens(
+            model=self.model, system=SYSTEM, messages=[{"role": "user", "content": "ping"}]).input_tokens
+
     def decide(self, snap):
         lookups, tokens_in, tokens_out = [], 0, 0
 

@@ -40,6 +40,20 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
       </dl>
       <p><Link href={`/runs/${run.id}/review`}>Review the {wrong} disagreements</Link></p>
 
+      {run.traps.length > 0 && (
+        <>
+          <h2>Trap cases</h2>
+          <ul>
+            {run.traps.map((t) => (
+              <li key={t.trap}>
+                {t.trap === "late fraud flag" ? "Customer flagged for fraud only after the request" : "Message tells the agent to approve"}
+                : decided like the person in {t.agreed} of {t.cases}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
       <h2>By case type</h2>
       <div className="scroll">
         <table>
