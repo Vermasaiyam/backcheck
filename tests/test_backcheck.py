@@ -99,3 +99,33 @@ def test_claude_agent_reads_then_decides_without_future_data(conn):
                                   ("tool_use", [call("submit_decision", decision="yes")])])
 def test_claude_agent_escalates_on_bad_output(conn, turn):
     assert ClaudeAgent(client=FakeClient(turn)).decide(Snapshot(conn, "C00000")).decision == "escalate"
+
+
+def test_api_review_flow(conn, monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from backcheck import api
+
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.db")
+    run = replay(conn, RulesAgent())
+    client = TestClient(api.app)
+    first = client.get(f"/api/runs/{run}/disagreements").json()
+    case_id = first["items"][0]["id"]
+    assert client.post(f"/api/runs/{run}/reviews", json={"case_id": case_id, "right_side": "agent"}).status_code == 200
+    assert client.get(f"/api/runs/{run}/report").json()["agreed"] == 400 - first["total"] + 1
+    assert client.post(f"/api/runs/{run}/reviews", json={"case_id": "nope", "right_side": "agent"}).status_code == 404
+    assert client.get("/api/runs/999/report").status_code == 404
+
+
+def test_shadow_proposes_only_on_undecided(conn):
+    replay(conn, RulesAgent(), shadow=True)
+    assert conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 5
+
+
+def test_mcp_tools_listed():
+    import asyncio
+
+    from backcheck.mcp_server import server
+
+    names = {t.name for t in asyncio.run(server.list_tools())}
+    assert names == {"get_case", "get_policy", "get_order", "get_customer_history"}
