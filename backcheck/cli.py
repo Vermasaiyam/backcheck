@@ -4,7 +4,7 @@ import os
 from . import db
 from .agents import AGENTS
 from .generate import generate
-from .replay import replay
+from .replay import replay, start_run
 from .report import regressions, report, to_text
 
 
@@ -35,7 +35,11 @@ def main(argv=None):
         print(f"created {args.db}")
     elif args.command in ("replay", "shadow"):
         shadow = args.command == "shadow"
-        run_id = replay(conn, AGENTS[args.agent](), args.run, args.repeats, args.limit, shadow)
+        agent = AGENTS[args.agent]()
+        run_id = start_run(conn, agent, args.run)
+        # Printed first, so a run that stops half way can be picked up again.
+        print(f"run {run_id} (resume with --run {run_id})", flush=True)
+        replay(conn, agent, run_id, args.repeats, args.limit, shadow)
         if shadow:
             for row in conn.execute("SELECT case_id, decision, reason FROM decisions WHERE run_id = ?", (run_id,)):
                 print(f"{row['case_id']}  {row['decision']:<9} {row['reason']}")
